@@ -1,0 +1,27 @@
+# BobClip
+
+> BobClip 在選取文字上方自動彈出，完成複製、搜尋、翻譯或執行自訂腳本。原生 Swift 6 編寫，開箱內建 8 項核心動作。
+
+## 語言
+
+- [English](https://bobclip.skyviiew.com/) · [BobClip product facts](https://bobclip.skyviiew.com/llms.txt)
+- [Español](https://bobclip.skyviiew.com/es/) · [Datos del producto BobClip](https://bobclip.skyviiew.com/es/llms.txt)
+- [简体中文](https://bobclip.skyviiew.com/zh-CN/) · [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/llms.txt)
+- [繁體中文](https://bobclip.skyviiew.com/zh-Hant/) · [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/llms.txt)
+
+## 核心特色
+
+- 版本：0.1.0 (1)
+- 相容 Apple 晶片與 Intel 處理器，執行 macOS 13.5 或更新版本。
+- 是的，BobClip 完全免費並於 GitHub 開源釋出，無需訂閱或啟用金鑰。
+- 用於讀取選取範圍與觸發複製貼上。BobClip 採用非阻塞 NSEvent 監聽，關閉權限時立即停止而不凍結系統。
+- 支援 .bobclipextz 擴充套件與 #bobclip 內嵌 YAML/JavaScript 程式碼片段。
+
+## 相關連結
+
+- [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/)
+- [使用說明](https://github.com/binarrii/BobClip/blob/main/README.zh-Hant.md)
+- [更新說明](https://github.com/binarrii/BobClip/releases)
+- [下載 BobClip](https://github.com/binarrii/BobClip/releases/latest)
+- [回報問題](https://github.com/binarrii/BobClip/issues)
+- [閱讀 Apple 官方應用程式開啟指南](https://support.apple.com/zh-hk/102445)

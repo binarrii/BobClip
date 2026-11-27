@@ -1,0 +1,27 @@
+# BobClip
+
+> BobClip pops up beside selected text to copy, search, translate, or run custom scripts. Built in Swift 6 with 8 essential actions.
+
+## Language
+
+- [English](https://bobclip.skyviiew.com/) · [BobClip product facts](https://bobclip.skyviiew.com/llms.txt)
+- [Español](https://bobclip.skyviiew.com/es/) · [Datos del producto BobClip](https://bobclip.skyviiew.com/es/llms.txt)
+- [简体中文](https://bobclip.skyviiew.com/zh-CN/) · [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/llms.txt)
+- [繁體中文](https://bobclip.skyviiew.com/zh-Hant/) · [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/llms.txt)
+
+## Key facts
+
+- Version: 0.1.0 (1)
+- macOS 13.5 or later on Apple silicon and Intel.
+- Yes. BobClip is free and open source on GitHub.
+- Accessibility reads text bounds and runs Copy or Paste safely.
+- Installs .bobclipextz bundles and inline #bobclip snippets.
+
+## Sources
+
+- [BobClip product facts](https://bobclip.skyviiew.com/)
+- [Documentation](https://github.com/binarrii/BobClip/blob/main/README.md)
+- [Release notes](https://github.com/binarrii/BobClip/releases)
+- [Download BobClip](https://github.com/binarrii/BobClip/releases/latest)
+- [Report an issue](https://github.com/binarrii/BobClip/issues)
+- [Read Apple’s app-opening guidance](https://support.apple.com/en-us/102445)

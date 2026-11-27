@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-Hant" dir="ltr" data-locale="zh-Hant" data-type="software" data-tone="dark" data-radius="soft" data-ground="sage" data-buttons="solid" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BobClip：macOS 原生劃詞即用操作列</title>
+<meta name="description" content="BobClip 在 macOS 選取文字旁自動彈出操作列，支援複製、搜尋、翻譯與自訂腳本擴充。採用 Swift 6 建構，相容 macOS 13.5 及更新版本。">
+<meta name="theme-color" content="#161c1a">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+<link rel="canonical" href="https://bobclip.skyviiew.com/zh-Hant/">
+<link rel="alternate" hreflang="en" href="https://bobclip.skyviiew.com/">
+<link rel="alternate" hreflang="es" href="https://bobclip.skyviiew.com/es/">
+<link rel="alternate" hreflang="zh-Hans" href="https://bobclip.skyviiew.com/zh-CN/">
+<link rel="alternate" hreflang="zh-Hant" href="https://bobclip.skyviiew.com/zh-Hant/">
+<link rel="alternate" hreflang="x-default" href="https://bobclip.skyviiew.com/">
+<link rel="alternate" type="text/plain" href="https://bobclip.skyviiew.com/zh-Hant/llms.txt" title="BobClip 產品資訊">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bobclip.skyviiew.com/zh-Hant/">
+<meta property="og:title" content="BobClip：macOS 原生劃詞即用操作列">
+<meta property="og:description" content="原生 Swift 6 開發的 macOS 劃詞操作列，內建 8 項核心動作，支援 #bobclip 內嵌程式碼片段與 .bobclipextz 擴充套件。">
+<meta property="og:locale" content="zh_HK">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:locale:alternate" content="es_ES">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:image" content="https://bobclip.skyviiew.com/zh-Hant/share.jpg">
+<meta property="og:image:alt" content="Mac 劃詞即用操作列">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="BobClip：macOS 原生劃詞即用操作列">
+<meta name="twitter:description" content="原生 Swift 6 開發的 macOS 劃詞操作列，內建 8 項核心動作，支援 #bobclip 內嵌程式碼片段與 .bobclipextz 擴充套件。">
+<meta name="twitter:image" content="https://bobclip.skyviiew.com/zh-Hant/share.jpg">
+<link rel="icon" type="image/png" href="/media/app-icon.png">
+<link rel="apple-touch-icon" href="/media/app-icon.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://bobclip.skyviiew.com/#website","url":"https://bobclip.skyviiew.com/","name":"BobClip","inLanguage":["en","es","zh-Hans","zh-Hant"]},{"@type":"WebPage","@id":"https://bobclip.skyviiew.com/zh-Hant/#webpage","url":"https://bobclip.skyviiew.com/zh-Hant/","name":"BobClip：macOS 原生劃詞即用操作列","description":"BobClip 在 macOS 選取文字旁自動彈出操作列，支援複製、搜尋、翻譯與自訂腳本擴充。採用 Swift 6 建構，相容 macOS 13.5 及更新版本。","isPartOf":{"@id":"https://bobclip.skyviiew.com/#website"},"mainEntity":{"@id":"https://bobclip.skyviiew.com/#app"},"inLanguage":"zh-Hant","primaryImageOfPage":"https://bobclip.skyviiew.com/zh-Hant/share.jpg"},{"@type":"SoftwareApplication","@id":"https://bobclip.skyviiew.com/#app","name":"BobClip","url":"https://bobclip.skyviiew.com/zh-Hant/","description":"免費開源的 macOS 原生劃詞操作列與擴充執行引擎，基於 Swift 6 打造。","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS 13.5+","softwareVersion":"0.1.0","processorRequirements":"Apple silicon, Intel","downloadUrl":"https://github.com/binarrii/BobClip/releases/latest","releaseNotes":"https://github.com/binarrii/BobClip/releases","isAccessibleForFree":true,"image":"https://bobclip.skyviiew.com/media/app-icon.png","sameAs":"https://github.com/binarrii/BobClip","inLanguage":["en","es","zh-Hans","zh-Hant"]},{"@type":"FAQPage","@id":"https://bobclip.skyviiew.com/zh-Hant/#questions","isPartOf":{"@id":"https://bobclip.skyviiew.com/zh-Hant/#webpage"},"inLanguage":"zh-Hant","mainEntity":[{"@type":"Question","name":"支援哪些 Mac 裝置？","acceptedAnswer":{"@type":"Answer","text":"相容 Apple 晶片與 Intel 處理器，執行 macOS 13.5 或更新版本。"}},{"@type":"Question","name":"BobClip 完全免費嗎？","acceptedAnswer":{"@type":"Answer","text":"是的，BobClip 完全免費並於 GitHub 開源釋出，無需訂閱或啟用金鑰。"}},{"@type":"Question","name":"為何需要輔助使用權限？","acceptedAnswer":{"@type":"Answer","text":"用於讀取選取範圍與觸發複製貼上。BobClip 採用非阻塞 NSEvent 監聽，關閉權限時立即停止而不凍結系統。"}},{"@type":"Question","name":"支援哪些擴充與腳本格式？","acceptedAnswer":{"@type":"Answer","text":"支援 .bobclipextz 擴充套件與 #bobclip 內嵌 YAML/JavaScript 程式碼片段。"}},{"@type":"Question","name":"首次開啟出現安全警告怎麼辦？","acceptedAnswer":{"@type":"Answer","text":"GitHub 釋出版本採用本地臨時簽署（ad-hoc），尚未經 Apple 公證。 閱讀 Apple 官方應用程式開啟指南。","url":"https://support.apple.com/zh-hk/102445"}}]}]}</script>
+<meta name="page-type" content="software">
+<meta name="site-kind" content="software">
+<script src="/language.js" data-routes="{&quot;en&quot;:&quot;/&quot;,&quot;es&quot;:&quot;/es/&quot;,&quot;zh-CN&quot;:&quot;/zh-CN/&quot;,&quot;zh-Hant&quot;:&quot;/zh-Hant/&quot;}"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Epilogue:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/system.css">
+<link rel="stylesheet" href="/assets/ui/cards.css">
+<link rel="stylesheet" href="/assets/motion/motion.css">
+<link rel="stylesheet" href="/assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="/assets/layout/layout.css">
+<link rel="stylesheet" href="/assets/icons/icon.css">
+<link rel="stylesheet" href="/assets/ui/base.css">
+<link rel="stylesheet" href="/assets/diagrams/diagram.css">
+<link rel="stylesheet" href="/site.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="/assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="/assets/moments/moments.js">
+<link rel="modulepreload" href="/assets/moments/lib.js">
+<link rel="modulepreload" href="/assets/moments/liquid-type/moment.js">
+</head>
+<body>
+<!-- type: software; deal: green-black-bone, Epilogue + JetBrains Mono, hero collage, nav-cards, footer-columns, close-word, surface-pairs, solid buttons, app icon mark, sage ground; effect: gradient-mesh (hero) + painterly-landscape (card, still); moment: liquid-type (#extensions). -->
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">跳至正文</a>
+    <a class="nav__logo" href="#top" aria-label="BobClip 首頁"><img src="/media/app-icon.png" alt="" width="32" height="32"><span class="brand-name">BobClip</span></a>
+    <nav class="nav__links" aria-label="主導覽">
+      <div class="nav__item">
+        <a class="nav__link" href="#studio">功能 <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <a class="menu-card span-4" href="#studio">
+              <div class="panel nav-mini nav-mini--bar" aria-hidden="true">
+                <div class="nav-mini__pill"><span>Copy</span><span>Search</span><span>NextAI</span></div>
+                <div class="nav-mini__sel">Selected phrase</div>
+              </div>
+              <span class="t-card">劃詞操作列</span>
+              <span class="t-small muted">選取文字即時複製、查詞、搜尋或開啟連結</span>
+            </a>
+            <a class="menu-card span-4" href="#extensions">
+              <div class="panel nav-mini nav-mini--code" aria-hidden="true">
+                <code>#bobclip</code>
+                <code>shell: pbcopy</code>
+              </div>
+              <span class="t-card">腳本執行引擎</span>
+              <span class="t-small muted">支援 JavaScript、Shell、AppleScript 與捷徑</span>
+            </a>
+            <a class="menu-card span-4" href="#questions">
+              <div class="panel nav-mini nav-mini--sec" aria-hidden="true">
+                <span>NSEvent Async</span>
+                <span>BobClipScriptRunner.xpc</span>
+              </div>
+              <span class="t-card">隱私與規則</span>
+              <span class="t-small muted">純非同步監聽架構與分應用規則過濾</span>
+            </a>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="#extensions">擴充開發</a></div>
+      <div class="nav__item"><a class="nav__link" href="#questions">常見問題</a></div>
+      <div class="nav__item"><a class="nav__link" href="https://github.com/binarrii/BobClip">GitHub ↗</a></div>
+      <div class="nav__item nav__item--language"><details class="language-picker">
+  <summary class="nav__link" aria-label="語言 · 繁體中文"><span class="language-picker__flag" aria-hidden="true">🇭🇰</span> <bdi dir="ltr">繁體中文</bdi> <span class="language-picker__chevron" aria-hidden="true"></span></summary>
+  <ul class="language-picker__options">
+    <li><a data-language-choice="system" href="/?lang=system">跟隨系統</a></li>
+    <li><a data-language-choice="en" href="/" lang="en" hreflang="en"><span class="language-picker__flag" aria-hidden="true">🇺🇸</span> <bdi dir="ltr">English</bdi></a></li>
+    <li><a data-language-choice="es" href="/es/" lang="es" hreflang="es"><span class="language-picker__flag" aria-hidden="true">🇪🇸</span> <bdi dir="ltr">Español</bdi></a></li>
+    <li><a data-language-choice="zh-CN" href="/zh-CN/" lang="zh-Hans" hreflang="zh-Hans"><span class="language-picker__flag" aria-hidden="true">🇨🇳</span> <bdi dir="ltr">简体中文</bdi></a></li>
+    <li><a data-language-choice="zh-Hant" href="/zh-Hant/" lang="zh-Hant" hreflang="zh-Hant" aria-current="page"><span class="language-picker__flag" aria-hidden="true">🇭🇰</span> <bdi dir="ltr">繁體中文</bdi></a></li>
+  </ul>
+</details></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="https://github.com/binarrii/BobClip/releases/latest">下載 BobClip<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="開啟選單"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+  </div>
+</header>
+
+<main id="top" tabindex="-1">
+  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
+    <div class="wrap">
+      <div class="hero-text grid hero__grid">
+        <div class="hero__text span-5">
+          <p class="hero__kicker"><span class="dot" aria-hidden="true"></span>macOS 13.5+ · 免費開源</p>
+          <h1 id="hero-h">Mac 劃詞即用操作列</h1>
+          <p class="hero__lead">BobClip 在選取文字上方自動彈出，完成複製、搜尋、翻譯或執行自訂腳本。原生 Swift 6 編寫，開箱內建 8 項核心動作。</p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="https://github.com/binarrii/BobClip/releases/latest">下載 BobClip<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+            <a class="btn btn--secondary" href="#studio">體驗設定面板</a>
+          </div>
+          <p class="hero__proof">原生支援 Apple 晶片與 Intel Mac，託管於 GitHub Releases。</p>
+        </div>
+
+        <div class="hero__art span-6 start-7" data-fx="gradient-mesh" data-fx-seed="37" data-fx-palette='{"bg":"#1a2824","surface":"#243631","ink":"#e3e2da","accent":"#9fc7b8"}'>
+          <div class="ly-piece ly-piece--main d-win ui" aria-label="文件編輯器中的 BobClip 劃詞操作列互動預覽">
+            <div class="d-win__bar">
+              <span class="d-win__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span>草稿.md — BobClip 預覽</span>
+            </div>
+            <div class="d-win__body bc-editor-body">
+              <div class="d-side" aria-hidden="true">
+                <span class="is-on"><i></i>正文</span>
+                <span><i></i>網址</span>
+                <span><i></i>片段</span>
+              </div>
+              <div class="d-main bc-editor-main">
+                <div class="d-tabs" role="group" aria-label="範例選取文字">
+                  <button type="button" class="bc-sample-btn is-on" data-sample="prose" aria-pressed="true">正文</button>
+                  <button type="button" class="bc-sample-btn" data-sample="url" aria-pressed="false">網址</button>
+                  <button type="button" class="bc-sample-btn" data-sample="snippet" aria-pressed="false">片段</button>
+                </div>
+
+                <div class="bc-popup-stage">
+                  <div class="bc-popup" role="toolbar" focusgroup="toolbar wrap" aria-label="BobClip 劃詞操作按鈕" aria-controls="hero-sample-text">
+                    <button type="button" class="bc-popup__btn" data-hero-action="copy" aria-label="複製" title="複製">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5V3.5A1.5 1.5 0 0 1 4.5 2h7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                    </button>
+                    <button type="button" class="bc-popup__btn" data-hero-action="plain" aria-label="純文字複製" title="純文字複製">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M8 4v9M5.5 13h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                    </button>
+                    <button type="button" class="bc-popup__btn" data-hero-action="search" aria-label="網頁搜尋" title="網頁搜尋">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10 10 3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                    </button>
+                    <button type="button" class="bc-popup__btn" data-hero-action="lookup" aria-label="辭典查詢" title="辭典查詢">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3h4A1.5 1.5 0 0 1 9 4.5V13a1.5 1.5 0 0 0-1.5-1.5h-4zm9 0h-4A1.5 1.5 0 0 0 7 4.5V13a1.5 1.5 0 0 1 1.5-1.5h4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                    </button>
+                    <button type="button" class="bc-popup__btn" data-hero-action="open" aria-label="開啟連結" title="開啟連結">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5 13 3m0 0H8.5M13 3v4.5M12 10v2a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V5.5A1.5 1.5 0 0 1 4 4h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                    <button type="button" class="bc-popup__btn" data-hero-action="translate" aria-label="翻譯" title="翻譯">
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                    </button>
+                    <span class="bc-popup__caret" aria-hidden="true"></span>
+                  </div>
+
+                  <p class="bc-doc-line">
+                    <span class="bc-doc-ctx" id="hero-sample-prefix">Release notes:</span>
+                    <mark class="bc-highlight" id="hero-sample-text">BobClip runs on macOS 13.5+ with pure async NSEvent monitors.</mark>
+                  </p>
+                </div>
+                <p class="visually-hidden" role="status" id="hero-toolbar-status"></p>
+              </div>
+            </div>
+          </div>
+
+          <div class="ly-piece ly-piece--note d-card" data-ly-steps="700" aria-live="polite">
+            <div class="d-card__row">
+              <p class="bc-note-title" id="hero-result-title">剪貼簿已更新</p>
+              <span class="d-chip" id="hero-result-chip">完成</span>
+            </div>
+            <div class="d-note__line" data-step><i>✓</i><span id="hero-result-1">4 ms 擷取選取文字</span></div>
+            <div class="d-note__line" data-step><i>✓</i><span id="hero-result-2">Swift 6 原生核心執行</span></div>
+            <div class="d-note__line" data-step><i>✓</i><span id="hero-result-3">純非同步 NSEvent 安全監聽</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-surface" id="studio" aria-labelledby="studio-h">
+    <div class="wrap">
+      <div class="section-head section-head--split">
+        <h2 id="studio-h">自由設定每項動作與規則。</h2>
+        <p>在互動式設定面板中切換淺色與深色主題、彈出列尺寸、內建動作開關與應用過濾規則。</p>
+      </div>
+      <div class="frame app-frame fill studio-stage">
+        <div class="studio-app ui ui-panel" aria-label="BobClip 設定面板互動預覽">
+          <div class="studio-toolbar">
+            <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <span class="studio-title">BobClip</span>
+            <div class="studio-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="BobClip 設定分頁">
+              <button type="button" role="tab" id="tab-general" aria-selected="true" focusgroupstart>一般</button>
+              <button type="button" role="tab" id="tab-actions" aria-selected="false">動作</button>
+              <button type="button" role="tab" id="tab-rules" aria-selected="false">應用程式與規則</button>
+              <button type="button" role="tab" id="tab-about" aria-selected="false">關於</button>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-general" aria-labelledby="tab-general" tabindex="0">
+            <div class="studio-panel-inner">
+              <div class="studio-group">
+                <div class="studio-row"><span>啟用 BobClip</span><span class="studio-badge">已開啟</span></div>
+                <div class="studio-row"><span>輔助使用權限</span><span class="studio-ok">已授權 · 非阻塞監聽</span></div>
+                <label class="studio-row" for="studio-theme">
+                  <span>彈出列主題</span>
+                  <select id="studio-theme">
+                    <option value="auto">自動（跟隨系統）</option>
+                    <option value="dark">深色</option>
+                    <option value="light">淺色</option>
+                  </select>
+                </label>
+                <label class="studio-row" for="studio-size">
+                  <span>彈出列大小</span>
+                  <select id="studio-size">
+                    <option value="small">小 (22 pt)</option>
+                    <option value="normal" selected>正常 (26 pt)</option>
+                    <option value="large">大 (32 pt)</option>
+                    <option value="xlarge">超大 (38 pt)</option>
+                  </select>
+                </label>
+                <div class="studio-row"><span>顯示語言</span><span class="studio-muted-val">繁體中文、简体中文、English、Español</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-actions" aria-labelledby="tab-actions" hidden>
+            <div class="studio-panel-inner">
+              <p class="studio-hint">切換內建動作開關，下方彈出列將即時更新。</p>
+              <div class="studio-actions-grid">
+                <label class="studio-check"><input type="checkbox" data-preview-action="copy" checked><span>複製</span></label>
+                <label class="studio-check"><input type="checkbox" data-preview-action="cut" checked><span>剪下</span></label>
+                <label class="studio-check"><input type="checkbox" data-preview-action="paste" checked><span>貼上</span></label>
+                <label class="studio-check"><input type="checkbox" data-preview-action="lookup" checked><span>查詢辭典</span></label>
+                <label class="studio-check"><input type="checkbox" data-preview-action="open" checked><span>開啟連結</span></label>
+                <label class="studio-check"><input type="checkbox" data-preview-action="reveal"><span>在 Finder 中顯示</span></label>
+                <label class="studio-check"><input type="checkbox" data-preview-action="search" checked><span>網頁搜尋</span></label>
+                <label class="studio-check"><input type="checkbox" data-preview-action="translator" checked><span>NextAI 翻譯</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" hidden>
+            <div class="studio-panel-inner">
+              <div class="studio-group">
+                <div class="studio-row"><span>排除的應用程式</span><span class="studio-muted-val">終端機、iTerm2、鑰匙圈存取</span></div>
+                <div class="studio-row"><span>瀏覽器網址規則</span><span class="studio-muted-val">支援網址列與網站網域條件觸發</span></div>
+                <div class="studio-row"><span>全域快捷鍵</span><span class="studio-muted-val">可於設定中自訂</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-about" aria-labelledby="tab-about" hidden>
+            <div class="studio-panel-inner studio-about">
+              <img src="/media/app-icon.png" width="64" height="64" alt="BobClip" loading="lazy">
+              <p class="studio-about__name">BobClip</p>
+              <p class="studio-about__ver">版本：0.1.0 (1)</p>
+              <div class="studio-about__links">
+                <span>網站： <a class="studio-link" href="https://bobclip.skyviiew.com/">https://bobclip.skyviiew.com/</a></span>
+                <span>GitHub： <a class="studio-link" href="https://github.com/binarrii/BobClip">https://github.com/binarrii/BobClip</a></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="studio-preview-dock" aria-live="polite">
+            <span class="studio-preview-dock__label">即時彈出列預覽</span>
+            <div class="studio-live-bar" id="studio-live-bar" data-theme="dark" data-size="normal"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="extensions" data-moment="liquid-type" aria-labelledby="extensions-h">
+    <div class="wrap">
+      <div class="section-head section-head--split">
+        <div>
+          <h2 id="extensions-h" class="mo-lt__type">以腳本擴充 BobClip</h2>
+          <p>直接安裝 .bobclipextz 擴充套件，或在任意編輯器選取 #bobclip 片段一鍵建立自訂動作。</p>
+        </div>
+        <a class="link" href="https://github.com/binarrii/BobClip/blob/main/README.zh-Hant.md">使用說明</a>
+      </div>
+      <div class="grid extensions-cards fill">
+        <article class="card card--row card--open m-nolift span-6">
+          <h3>將程式碼片段安裝為動作</h3>
+          <p>選取以 #bobclip 開頭的 YAML 或 JS 程式碼區塊，即可透過 BOBCLIP_TEXT 產生新動作。</p>
+          <div class="panel" data-fx="painterly-landscape" data-fx-seed="17" data-fx-params='{"speed":0,"drift":0,"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62}' data-fx-palette='{"bg":"#c6d3df","surface":"#d6e0e9","ink":"#25303a","accent":"#3f6a92"}'>
+            <div class="stage stage--fade-b">
+              <div class="at-rise fit" style="--fit-max: 440px; --ax: max(24px, 50% - 220px); --ay: 40px; --ay-sm: 10px; --fade-h: 36px">
+                <div class="ui ui-panel bc-snippet" role="img" aria-label="內嵌 #bobclip YAML 擴充設定範例">
+                  <div class="bc-snippet__head">
+                    <span class="bc-snippet__tag">#bobclip</span>
+                    <span class="bc-snippet__badge">.bobclipextz</span>
+                  </div>
+                  <pre class="bc-snippet__code"><code><span class="tok-k">name:</span> Word Count
+<span class="tok-k">shell script:</span> |
+  echo "$BOBCLIP_TEXT" | wc -w
+<span class="tok-k">after:</span> show-result</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+        <article class="card card--row card--open m-nolift span-6">
+          <h3>在 XPC 進程中執行腳本</h3>
+          <p>BobClipScriptRunner.xpc 在主介面進程之外安全執行 JavaScriptCore、Shell、AppleScript 與捷徑。</p>
+          <div class="panel bc-diagram-panel">
+            <div class="dg" data-diagram><script type="application/json">{"layout":"hub","ground":"rings","alt":"選取文字經 SelectionEngine 解析後分發至 BobClipScriptRunner.xpc，支援 JavaScriptCore、Shell、AppleScript 與捷徑。","center":{"label":"XPC 核心","icon":"ui:cpu"},"spokes":[{"label":"劃詞選區","icon":"ui:mouse-pointer-click"},{"label":"JavaScriptCore","icon":"ui:file-code","meta":"XPC","done":true},{"label":"Shell 腳本","icon":"ui:terminal","meta":"XPC","done":true},{"label":"AppleScript","icon":"ui:check","meta":"macOS","done":true},{"label":"捷徑","icon":"ui:zap","meta":"macOS","done":true}]}</script></div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-surface" id="questions" aria-labelledby="questions-h">
+    <div class="wrap grid grid--top">
+      <div class="span-5 split-col">
+        <div>
+          <div class="section-head">
+            <h2 id="questions-h">架構與安裝問題</h2>
+            <p>完全依循 macOS 公開 SDK 編寫，撤銷權限時立即釋放監聽，確保系統操作流暢不卡頓。</p>
+          </div>
+          <div class="frame safety-frame">
+            <div class="ui ui-panel safety-card" role="img" aria-label="架構與安裝問題">
+              <div class="safety-card__row"><span>事件監控方式</span><strong>純非同步 NSEvent 全域監聽</strong></div>
+              <div class="safety-card__row"><span>撤銷權限處理</span><strong>權限關閉瞬間自動釋放端口</strong></div>
+              <div class="safety-card__row"><span>擴充隔離進程</span><strong class="mono">BobClipScriptRunner.xpc</strong></div>
+            </div>
+          </div>
+        </div>
+        <div class="split-col__end faq-links">
+          <a class="link" href="https://github.com/binarrii/BobClip/releases">更新說明</a>
+          <a class="link" href="https://github.com/binarrii/BobClip/blob/main/README.zh-Hant.md">使用說明</a>
+        </div>
+      </div>
+      <div class="faq span-6 start-7">
+        <div class="faq__item"><h3>支援哪些 Mac 裝置？</h3><p>相容 Apple 晶片與 Intel 處理器，執行 macOS 13.5 或更新版本。</p></div>
+        <div class="faq__item"><h3>BobClip 完全免費嗎？</h3><p>是的，BobClip 完全免費並於 GitHub 開源釋出，無需訂閱或啟用金鑰。</p></div>
+        <div class="faq__item"><h3>為何需要輔助使用權限？</h3><p>用於讀取選取範圍與觸發複製貼上。BobClip 採用非阻塞 NSEvent 監聽，關閉權限時立即停止而不凍結系統。</p></div>
+        <div class="faq__item"><h3>支援哪些擴充與腳本格式？</h3><p>支援 .bobclipextz 擴充套件與 #bobclip 內嵌 YAML/JavaScript 程式碼片段。</p></div>
+        <div class="faq__item"><h3>首次開啟出現安全警告怎麼辦？</h3><p>GitHub 釋出版本採用本地臨時簽署（ad-hoc），尚未經 Apple 公證。 <a class="link" href="https://support.apple.com/zh-hk/102445">閱讀 Apple 官方應用程式開啟指南</a>。</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing" id="download" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div>
+          <h2 id="close-h">立即取得 Mac 版 BobClip</h2>
+          <p class="t-lead muted">macOS 13.5+ · Apple Silicon &amp; Intel · GitHub Releases</p>
+        </div>
+        <a class="btn btn--primary" href="https://github.com/binarrii/BobClip/releases/latest">下載 BobClip<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">BobClip</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top"><img src="/media/app-icon.png" width="32" height="32" alt="" loading="lazy">BobClip</a>
+          <p class="footer__lede">專為 macOS 打造的原生劃詞即用操作列。</p>
+        </div>
+        <div class="span-2 footer__col">
+          <h3>產品</h3>
+          <ul>
+            <li><a href="#studio">設定預覽</a></li>
+            <li><a href="#extensions">擴充開發</a></li>
+          </ul>
+        </div>
+        <div class="span-2 footer__col">
+          <h3>功能</h3>
+          <ul>
+            <li><a href="#studio">動作</a></li>
+            <li><a href="#studio">應用程式與規則</a></li>
+          </ul>
+        </div>
+        <div class="span-2 footer__col">
+          <h3>常見問題</h3>
+          <ul>
+            <li><a href="#questions">常見問題</a></li>
+            <li><a href="https://github.com/binarrii/BobClip/blob/main/README.zh-Hant.md">使用說明</a></li>
+          </ul>
+        </div>
+        <div class="span-2 footer__col">
+          <h3>專案</h3>
+          <ul>
+            <li><a href="https://github.com/binarrii/BobClip/releases">更新說明</a></li>
+            <li><a href="https://github.com/binarrii/BobClip">GitHub</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer__legal">
+        <span>© 2026 Skyviiew · BobClip</span>
+        <div class="socials"></div>
+      </div>
+    </div>
+  </div>
+</footer>
+<script id="site-i18n" type="application/json">{"locale":"zh-Hant","readyChip":"完成","samples":{"prose":{"prefix":"更新紀錄：","text":"BobClip 基於 macOS 13.5+ 純非同步 NSEvent 監聽執行。","readyTitle":"剪貼簿已更新","steps":["4 ms 擷取選取文字","Swift 6 原生核心執行","純非同步 NSEvent 安全監聽"]},"url":{"prefix":"產品網站：","text":"https://bobclip.skyviiew.com/zh-Hant/","readyTitle":"已辨識網頁連結","steps":["可一鍵透過預設瀏覽器開啟","已符合瀏覽器網域觸發規則","支援純文字快速複製"]},"snippet":{"prefix":"YAML 片段：","text":"#bobclip name: Trim -> echo \"$BOBCLIP_TEXT\"","readyTitle":"偵測到 #bobclip 片段","steps":["已解析內嵌片段宣告","注入 BOBCLIP_TEXT 環境變數","透過 BobClipScriptRunner.xpc 隔離執行"]}},"heroActions":{"copy":{"title":"複製選取文字","chip":"已複製","step1":"已將「{sample}」寫入系統剪貼簿","step2":"透過 Swift 6 Pasteboard API 完成","step3":"絕不阻塞系統輸入事件"},"plain":{"title":"純文字複製","chip":"純文字","step1":"已清除「{sample}」富文本樣式","step2":"僅寫入純淨 UTF-8 文字","step3":"適合貼入終端機與編輯器"},"search":{"title":"網頁搜尋","chip":"瀏覽器","step1":"已編碼「{sample}」搜尋字串","step2":"交由 macOS 預設瀏覽器開啟","step3":"無多餘背景處理序"},"lookup":{"title":"辭典查詢","chip":"辭典","step1":"顯示 macOS 原生辭典面板","step2":"維持原本文件編輯焦點","step3":"本機離線即時顯示釋義"},"open":{"title":"開啟網頁連結","chip":"開啟","step1":"已驗證網址格式","step2":"透過 NSWorkspace 直接開啟","step3":"免去手動複製與切換視窗"},"translate":{"title":"NextAI 翻譯","chip":"擴充執行","step1":"安全送往 BobClipScriptRunner.xpc","step2":"由 JavaScriptCore 非同步處理","step3":"結果即時呈現並支援複製"}},"actionLabels":{"copy":"複製","cut":"剪下","paste":"貼上","lookup":"辭典查詢","open":"開啟連結","reveal":"在 Finder 中顯示","search":"網頁搜尋","translator":"翻譯"}}</script>
+<script type="module" src="/assets/system.js"></script>
+<script type="module" src="/assets/motion/motion.js"></script>
+<script type="module" src="/assets/layout/layout.js"></script>
+<script type="module" src="/assets/diagrams/mount.js"></script>
+<script type="module" src="/site.js"></script>
+</body>
+</html>
