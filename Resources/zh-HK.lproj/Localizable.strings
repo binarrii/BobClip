@@ -64,6 +64,7 @@
 "icon_picker.window.title" = "BobClip 圖示選擇器";
 "inception.install_format" = "安裝 %@";
 "language.system" = "跟隨系統";
+"menu.about" = "關於 BobClip…";
 "menu.debug_console" = "除錯主控台…";
 "menu.enable" = "啟用 BobClip";
 "menu.icon_picker" = "圖示選擇器…";
@@ -75,6 +76,9 @@
 "popover.divider_style" = "分隔樣式";
 "popover.edit_item" = "編輯項目";
 "popover.title_placeholder" = "標題";
+"settings.about.github_label" = "GitHub：";
+"settings.about.version_format" = "版本：%@ (%@)";
+"settings.about.website_label" = "網站：";
 "settings.actions.custom_title" = "自訂標題";
 "settings.actions.divider" = "分隔項目";
 "settings.actions.duplicate" = "製作副本";
@@ -158,6 +162,7 @@
 "settings.general.trigger.drag" = "滑鼠拖曳選取";
 "settings.general.trigger.hold" = "長按滑鼠";
 "settings.general.trigger.shift_click" = "Shift + 按一下選取";
+"settings.pane.about" = "關於";
 "settings.pane.actions" = "動作";
 "settings.pane.app" = "應用程式與規則";
 "settings.pane.general" = "一般";

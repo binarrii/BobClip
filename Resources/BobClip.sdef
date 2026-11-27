@@ -16,7 +16,7 @@
 		</command>
 		<command name="show settings" code="BobCsett" description="Display the BobClip settings window.">
 			<cocoa class="BobClipShowSettingsCommand"/>
-			<parameter name="pane" code="BobP" type="text" optional="yes" description="Settings pane to open: General, Actions, or App.">
+			<parameter name="pane" code="BobP" type="text" optional="yes" description="Settings pane to open: General, Actions, App, or About.">
 				<cocoa key="pane"/>
 			</parameter>
 		</command>

@@ -64,6 +64,7 @@
 "icon_picker.window.title" = "Selector de iconos de BobClip";
 "inception.install_format" = "Instalar %@";
 "language.system" = "Predeterminado del sistema";
+"menu.about" = "Acerca de BobClip…";
 "menu.debug_console" = "Consola de depuración…";
 "menu.enable" = "Activar BobClip";
 "menu.icon_picker" = "Selector de iconos…";
@@ -75,6 +76,9 @@
 "popover.divider_style" = "Estilo de separador";
 "popover.edit_item" = "Editar elemento";
 "popover.title_placeholder" = "Título";
+"settings.about.github_label" = "GitHub:";
+"settings.about.version_format" = "Versión: %@ (%@)";
+"settings.about.website_label" = "Sitio web:";
 "settings.actions.custom_title" = "Título personalizado";
 "settings.actions.divider" = "Separador";
 "settings.actions.duplicate" = "Duplicar";
@@ -158,6 +162,7 @@
 "settings.general.trigger.drag" = "Selección por arrastre";
 "settings.general.trigger.hold" = "Mantener pulsado";
 "settings.general.trigger.shift_click" = "Selección con Mayús + clic";
+"settings.pane.about" = "Acerca de";
 "settings.pane.actions" = "Acciones";
 "settings.pane.app" = "Apps y reglas";
 "settings.pane.general" = "General";

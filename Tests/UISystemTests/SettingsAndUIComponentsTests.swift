@@ -321,16 +321,20 @@ final class SettingsAndUIComponentsTests: XCTestCase {
         let general = sidebarFrame(for: .general)
         let actions = sidebarFrame(for: .actions)
         let app = sidebarFrame(for: .app)
+        let about = sidebarFrame(for: .about)
 
         XCTAssertLessThanOrEqual(actions.splitCount, 1, "Actions pane must not nest an extra NSSplitView inside NavigationSplitView detail")
         XCTAssertLessThanOrEqual(general.splitCount, 1)
         XCTAssertLessThanOrEqual(app.splitCount, 1)
+        XCTAssertLessThanOrEqual(about.splitCount, 1)
 
-        if let genFrame = general.frame, let actFrame = actions.frame, let appFrame = app.frame {
+        if let genFrame = general.frame, let actFrame = actions.frame, let appFrame = app.frame, let aboutFrame = about.frame {
             XCTAssertEqual(genFrame.minX, actFrame.minX, accuracy: 0.5)
             XCTAssertEqual(genFrame.minX, appFrame.minX, accuracy: 0.5)
+            XCTAssertEqual(genFrame.minX, aboutFrame.minX, accuracy: 0.5)
             XCTAssertEqual(genFrame.width, actFrame.width, accuracy: 0.5)
             XCTAssertEqual(genFrame.width, appFrame.width, accuracy: 0.5)
+            XCTAssertEqual(genFrame.width, aboutFrame.width, accuracy: 0.5)
         }
     }
 
@@ -601,6 +605,26 @@ final class SettingsAndUIComponentsTests: XCTestCase {
                 authorizedSize.height,
                 "Expected unauthorized row with ad-hoc hint + Reset button to be taller than authorized row in \(lang.rawValue)"
             )
+        }
+    }
+
+    func testAboutSettingsPaneRendersVersionBuildSummaryAndLinksAcrossLocales() throws {
+        XCTAssertEqual(SettingsPane(paneName: "About"), .about)
+        XCTAssertEqual(SettingsPane(paneName: "关于"), .about)
+        XCTAssertEqual(SettingsPane(paneName: "關於"), .about)
+        XCTAssertEqual(SettingsPane(paneName: "Acerca de"), .about)
+
+        let previousLang = BobClipL10n.shared.currentLanguage
+        defer { BobClipL10n.shared.setLanguage(previousLang) }
+
+        for lang in [AppLanguage.english, .spanish, .simplifiedChinese, .traditionalChineseHK] {
+            BobClipL10n.shared.setLanguage(lang)
+            let aboutHost = NSHostingController(rootView: AboutSettingsPane())
+            let fitted = aboutHost.sizeThatFits(in: CGSize(width: 580, height: 500))
+            XCTAssertGreaterThan(fitted.width, 180, "About pane too narrow in \(lang.rawValue)")
+            XCTAssertLessThanOrEqual(fitted.width, 580, "About pane overflowed width in \(lang.rawValue)")
+            XCTAssertGreaterThan(fitted.height, 180, "About pane too short in \(lang.rawValue)")
+            XCTAssertLessThanOrEqual(fitted.height, 500, "About pane overflowed height in \(lang.rawValue)")
         }
     }
 }

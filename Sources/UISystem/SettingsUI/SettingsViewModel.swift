@@ -9,6 +9,7 @@ public enum SettingsPane: String, CaseIterable, Sendable, Hashable, Identifiable
     case general = "General"
     case actions = "Actions"
     case app = "App"
+    case about = "About"
 
     public var id: String { rawValue }
 
@@ -17,6 +18,7 @@ public enum SettingsPane: String, CaseIterable, Sendable, Hashable, Identifiable
         case .general: return BobClipL10n.shared.string("settings.pane.general")
         case .actions: return BobClipL10n.shared.string("settings.pane.actions")
         case .app: return BobClipL10n.shared.string("settings.pane.app")
+        case .about: return BobClipL10n.shared.string("settings.pane.about")
         }
     }
 
@@ -25,10 +27,11 @@ public enum SettingsPane: String, CaseIterable, Sendable, Hashable, Identifiable
         case .general: return "gearshape"
         case .actions: return "square.grid.2x2"
         case .app: return "app.badge"
+        case .about: return "info.circle"
         }
     }
 
-    /// Resolves `"General"`, `"Actions"`, `"App"`, `"Apps"`, or localized pane names case-insensitively.
+    /// Resolves `"General"`, `"Actions"`, `"App"`, `"About"`, or localized pane names case-insensitively.
     public init?(paneName: String) {
         let normalized = paneName
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,6 +43,8 @@ public enum SettingsPane: String, CaseIterable, Sendable, Hashable, Identifiable
             self = .actions
         case "app", "apps", "apps & rules", "rules", "apps y reglas", "应用与规则", "應用程式與規則":
             self = .app
+        case "about", "acerca", "acerca de", "关于", "關於":
+            self = .about
         default:
             return nil
         }

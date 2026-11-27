@@ -30,6 +30,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>BobClipGitCommit</key>
+	<string>$(BOBCLIP_GIT_COMMIT)</string>
+	<key>BobClipBuildTimestamp</key>
+	<string>$(BOBCLIP_BUILD_TIMESTAMP)</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

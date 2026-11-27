@@ -14,6 +14,8 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_LANGUAGE: en
     SWIFT_STRICT_CONCURRENCY: complete
+    BOBCLIP_GIT_COMMIT: dev
+    BOBCLIP_BUILD_TIMESTAMP: ""
 
 targets:
   BobClipCore:
@@ -164,6 +166,23 @@ targets:
         copy:
           destination: executables
           subpath: Helper
+    postCompileScripts:
+      - name: Stamp Build Metadata
+        basedOnDependencyAnalysis: false
+        script: |
+          INFO_PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          if [ -f "${INFO_PLIST}" ]; then
+            COMMIT_SHA="$(/usr/libexec/PlistBuddy -c 'Print :BobClipGitCommit' "${INFO_PLIST}" 2>/dev/null || true)"
+            if [ -z "${COMMIT_SHA}" ] || [ "${COMMIT_SHA}" = "dev" ]; then
+              SHA="$(git -C "${SRCROOT}" rev-parse --short=7 HEAD 2>/dev/null || echo dev)"
+              /usr/libexec/PlistBuddy -c "Set :BobClipGitCommit ${SHA}" "${INFO_PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :BobClipGitCommit string ${SHA}" "${INFO_PLIST}"
+            fi
+            BUILD_TS="$(/usr/libexec/PlistBuddy -c 'Print :BobClipBuildTimestamp' "${INFO_PLIST}" 2>/dev/null || true)"
+            if [ -z "${BUILD_TS}" ]; then
+              TS="$(date '+%Y-%m-%d %H:%M')"
+              /usr/libexec/PlistBuddy -c "Set :BobClipBuildTimestamp ${TS}" "${INFO_PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :BobClipBuildTimestamp string ${TS}" "${INFO_PLIST}"
+            fi
+          fi
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app

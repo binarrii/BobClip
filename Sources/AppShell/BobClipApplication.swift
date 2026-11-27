@@ -32,7 +32,7 @@ public final class BobClipApplication: NSApplication {
     }
 
     /// Invoked by AppleScript `show settings` (`BobCsett`).
-    /// Returns `false` when `pane` is non-nil and does not match `"General"`, `"Actions"`, or `"App"`.
+    /// Returns `false` when `pane` is non-nil and does not match `"General"`, `"Actions"`, `"App"`, or `"About"`.
     @discardableResult
     public func performScriptingShowSettings(pane: String?) -> Bool {
         if let pane {

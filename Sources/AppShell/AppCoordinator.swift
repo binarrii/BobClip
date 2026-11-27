@@ -1135,6 +1135,9 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
                 onOpenSettings: { [weak self] in
                     self?.showSettings(pane: nil)
                 },
+                onOpenAbout: { [weak self] in
+                    self?.showSettings(pane: "About")
+                },
                 onOpenIconPicker: { [weak self] in
                     self?.showIconPicker()
                 },

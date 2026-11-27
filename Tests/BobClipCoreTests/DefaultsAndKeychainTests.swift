@@ -92,4 +92,25 @@ final class DefaultsAndKeychainTests: XCTestCase {
         let decoded = try JSONDecoder().decode(LayoutItemModel.self, from: encoded)
         XCTAssertEqual(decoded, folder)
     }
+
+    func testAppInfoAboutLinksAndBuildSummaryFormatting() {
+        XCTAssertEqual(AppInfo.websiteURLString, "https://bobclip.skyviiew.com/")
+        XCTAssertEqual(AppInfo.websiteURL.absoluteString, "https://bobclip.skyviiew.com/")
+        XCTAssertEqual(AppInfo.githubURLString, "https://github.com/binarrii/BobClip")
+        XCTAssertEqual(AppInfo.githubURL.absoluteString, "https://github.com/binarrii/BobClip")
+
+        XCTAssertEqual(
+            AppInfo.formatBuildSummary(version: "0.1.0", commit: "e3afad6", timestamp: "2026-11-27 01:30"),
+            "v0.1.0 (e3afad6) 2026-11-27 01:30"
+        )
+        XCTAssertEqual(
+            AppInfo.formatBuildSummary(version: "0.1.0", commit: "$(BOBCLIP_GIT_COMMIT)", timestamp: "2026-11-27 01:30"),
+            "v0.1.0 (dev) 2026-11-27 01:30"
+        )
+        XCTAssertEqual(
+            AppInfo.formatBuildSummary(version: "0.1.0", commit: nil, timestamp: ""),
+            "v0.1.0 (dev)"
+        )
+        XCTAssertFalse(AppInfo.buildSummaryString.isEmpty)
+    }
 }

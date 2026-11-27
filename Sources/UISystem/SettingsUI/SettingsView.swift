@@ -1,7 +1,8 @@
+import AppKit
 import BobClipCore
 import SwiftUI
 
-/// Root SwiftUI Settings view containing General, Actions, and Apps & Rules panes.
+/// Root SwiftUI Settings view containing General, Actions, Apps & Rules, and About panes.
 public struct SettingsView: View {
     @ObservedObject private var viewModel: SettingsViewModel
     @ObservedObject private var l10n = LocalizationStore.shared
@@ -27,6 +28,8 @@ public struct SettingsView: View {
                     ActionsSettingsPane(viewModel: viewModel)
                 case .app:
                     AppsRulesSettingsPane(viewModel: viewModel)
+                case .about:
+                    AboutSettingsPane()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -45,6 +48,7 @@ public struct SettingsView: View {
         case .general: return l10n.t("settings.pane.general")
         case .actions: return l10n.t("settings.pane.actions")
         case .app: return l10n.t("settings.pane.app")
+        case .about: return l10n.t("settings.pane.about")
         }
     }
 }
@@ -736,5 +740,72 @@ private struct AppsRulesSettingsPane: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: - About Pane
+
+internal struct AboutSettingsPane: View {
+    @ObservedObject private var l10n = LocalizationStore.shared
+
+    private var appIconImage: NSImage {
+        if let named = NSImage(named: "AppIcon") ?? NSImage(named: "BobClip") {
+            return named
+        }
+        if let icnsURL = Bundle.main.url(forResource: "BobClip", withExtension: "icns")
+            ?? Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let fileImage = NSImage(contentsOf: icnsURL) {
+            return fileImage
+        }
+        return NSApplication.shared.applicationIconImage
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+
+            Image(nsImage: appIconImage)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 96, height: 96)
+                .shadow(color: .black.opacity(0.12), radius: 8, x: 0, y: 3)
+
+            Text(AppInfo.appName)
+                .font(.system(size: 22, weight: .bold))
+                .padding(.top, 16)
+
+            Text(l10n.format("settings.about.version_format", AppInfo.version, AppInfo.buildNumber))
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .padding(.top, 10)
+                .textSelection(.enabled)
+
+            Text(AppInfo.buildSummaryString)
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .padding(.top, 6)
+                .textSelection(.enabled)
+
+            VStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 4) {
+                    Text(l10n.t("settings.about.website_label"))
+                        .font(.system(size: 13))
+                    Link(AppInfo.websiteURLString, destination: AppInfo.websiteURL)
+                        .font(.system(size: 13))
+                }
+                HStack(spacing: 4) {
+                    Text(l10n.t("settings.about.github_label"))
+                        .font(.system(size: 13))
+                    Link(AppInfo.githubURLString, destination: AppInfo.githubURL)
+                        .font(.system(size: 13))
+                }
+            }
+            .padding(.top, 22)
+
+            Spacer()
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

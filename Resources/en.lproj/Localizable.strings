@@ -64,6 +64,7 @@
 "icon_picker.window.title" = "BobClip Icon Picker";
 "inception.install_format" = "Install %@";
 "language.system" = "System Default";
+"menu.about" = "About BobClip…";
 "menu.debug_console" = "Debug Console…";
 "menu.enable" = "Enable BobClip";
 "menu.icon_picker" = "Icon Picker…";
@@ -75,6 +76,9 @@
 "popover.divider_style" = "Divider Style";
 "popover.edit_item" = "Edit Item";
 "popover.title_placeholder" = "Title";
+"settings.about.github_label" = "GitHub:";
+"settings.about.version_format" = "Version: %@ (%@)";
+"settings.about.website_label" = "Website:";
 "settings.actions.custom_title" = "Custom Title";
 "settings.actions.divider" = "Divider";
 "settings.actions.duplicate" = "Duplicate";
@@ -158,6 +162,7 @@
 "settings.general.trigger.drag" = "Mouse Drag Selection";
 "settings.general.trigger.hold" = "Click-and-hold";
 "settings.general.trigger.shift_click" = "Shift-click Selection";
+"settings.pane.about" = "About";
 "settings.pane.actions" = "Actions";
 "settings.pane.app" = "Apps & Rules";
 "settings.pane.general" = "General";

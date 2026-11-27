@@ -176,6 +176,7 @@ public final class BobClipL10n: @unchecked Sendable {
         "menu.enable": "Enable BobClip",
         "menu.popup_again": "Popup Again",
         "menu.settings": "Settings…",
+        "menu.about": "About BobClip…",
         "menu.icon_picker": "Icon Picker…",
         "menu.debug_console": "Debug Console…",
         "menu.quit": "Quit BobClip",
@@ -191,6 +192,12 @@ public final class BobClipL10n: @unchecked Sendable {
         "settings.pane.general": "General",
         "settings.pane.actions": "Actions",
         "settings.pane.app": "Apps & Rules",
+        "settings.pane.about": "About",
+
+        // Settings -> About
+        "settings.about.version_format": "Version: %@ (%@)",
+        "settings.about.website_label": "Website:",
+        "settings.about.github_label": "GitHub:",
 
         // Settings -> General
         "settings.general.section.application": "Application",
@@ -377,6 +384,7 @@ public final class BobClipL10n: @unchecked Sendable {
         "menu.enable": "Activar BobClip",
         "menu.popup_again": "Mostrar menú de nuevo",
         "menu.settings": "Ajustes…",
+        "menu.about": "Acerca de BobClip…",
         "menu.icon_picker": "Selector de iconos…",
         "menu.debug_console": "Consola de depuración…",
         "menu.quit": "Salir de BobClip",
@@ -392,6 +400,12 @@ public final class BobClipL10n: @unchecked Sendable {
         "settings.pane.general": "General",
         "settings.pane.actions": "Acciones",
         "settings.pane.app": "Apps y reglas",
+        "settings.pane.about": "Acerca de",
+
+        // Settings -> About
+        "settings.about.version_format": "Versión: %@ (%@)",
+        "settings.about.website_label": "Sitio web:",
+        "settings.about.github_label": "GitHub:",
 
         // Settings -> General
         "settings.general.section.application": "Aplicación",
@@ -578,6 +592,7 @@ public final class BobClipL10n: @unchecked Sendable {
         "menu.enable": "启用 BobClip",
         "menu.popup_again": "再次弹出",
         "menu.settings": "设置…",
+        "menu.about": "关于 BobClip…",
         "menu.icon_picker": "图标选择器…",
         "menu.debug_console": "调试控制台…",
         "menu.quit": "退出 BobClip",
@@ -593,6 +608,12 @@ public final class BobClipL10n: @unchecked Sendable {
         "settings.pane.general": "通用",
         "settings.pane.actions": "操作",
         "settings.pane.app": "应用与规则",
+        "settings.pane.about": "关于",
+
+        // Settings -> About
+        "settings.about.version_format": "版本：%@ (%@)",
+        "settings.about.website_label": "网站：",
+        "settings.about.github_label": "GitHub：",
 
         // Settings -> General
         "settings.general.section.application": "应用程序",
@@ -779,6 +800,7 @@ public final class BobClipL10n: @unchecked Sendable {
         "menu.enable": "啟用 BobClip",
         "menu.popup_again": "再次彈出",
         "menu.settings": "設定…",
+        "menu.about": "關於 BobClip…",
         "menu.icon_picker": "圖示選擇器…",
         "menu.debug_console": "除錯主控台…",
         "menu.quit": "結束 BobClip",
@@ -794,6 +816,12 @@ public final class BobClipL10n: @unchecked Sendable {
         "settings.pane.general": "一般",
         "settings.pane.actions": "動作",
         "settings.pane.app": "應用程式與規則",
+        "settings.pane.about": "關於",
+
+        // Settings -> About
+        "settings.about.version_format": "版本：%@ (%@)",
+        "settings.about.website_label": "網站：",
+        "settings.about.github_label": "GitHub：",
 
         // Settings -> General
         "settings.general.section.application": "應用程式",

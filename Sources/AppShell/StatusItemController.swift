@@ -104,6 +104,7 @@ public final class StatusItemController: NSObject {
         public var onToggleEnabled: @MainActor @Sendable (Bool) -> Void
         public var onPopupAgain: @MainActor @Sendable () -> Void
         public var onOpenSettings: @MainActor @Sendable () -> Void
+        public var onOpenAbout: @MainActor @Sendable () -> Void
         public var onOpenIconPicker: @MainActor @Sendable () -> Void
         public var onOpenDebugConsole: @MainActor @Sendable () -> Void
         public var onDropFiles: @MainActor @Sendable ([URL]) -> Void
@@ -114,6 +115,7 @@ public final class StatusItemController: NSObject {
             onToggleEnabled: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
             onPopupAgain: @escaping @MainActor @Sendable () -> Void = {},
             onOpenSettings: @escaping @MainActor @Sendable () -> Void = {},
+            onOpenAbout: @escaping @MainActor @Sendable () -> Void = {},
             onOpenIconPicker: @escaping @MainActor @Sendable () -> Void = {},
             onOpenDebugConsole: @escaping @MainActor @Sendable () -> Void = {},
             onDropFiles: @escaping @MainActor @Sendable ([URL]) -> Void = { _ in },
@@ -123,6 +125,7 @@ public final class StatusItemController: NSObject {
             self.onToggleEnabled = onToggleEnabled
             self.onPopupAgain = onPopupAgain
             self.onOpenSettings = onOpenSettings
+            self.onOpenAbout = onOpenAbout
             self.onOpenIconPicker = onOpenIconPicker
             self.onOpenDebugConsole = onOpenDebugConsole
             self.onDropFiles = onDropFiles
@@ -138,6 +141,7 @@ public final class StatusItemController: NSObject {
     private var enabledMenuItem: NSMenuItem?
     private var popupAgainMenuItem: NSMenuItem?
     private var settingsMenuItem: NSMenuItem?
+    private var aboutMenuItem: NSMenuItem?
     private var iconPickerMenuItem: NSMenuItem?
     private var debugConsoleMenuItem: NSMenuItem?
     private var quitMenuItem: NSMenuItem?
@@ -384,6 +388,7 @@ public final class StatusItemController: NSObject {
         enabledMenuItem = nil
         popupAgainMenuItem = nil
         settingsMenuItem = nil
+        aboutMenuItem = nil
         iconPickerMenuItem = nil
         debugConsoleMenuItem = nil
         quitMenuItem = nil
@@ -432,6 +437,15 @@ public final class StatusItemController: NSObject {
         menu.addItem(settingsItem)
         self.settingsMenuItem = settingsItem
 
+        let aboutItem = NSMenuItem(
+            title: l10n.string("menu.about"),
+            action: #selector(handleOpenAbout),
+            keyEquivalent: ""
+        )
+        aboutItem.target = self
+        menu.addItem(aboutItem)
+        self.aboutMenuItem = aboutItem
+
         let iconPickerItem = NSMenuItem(
             title: l10n.string("menu.icon_picker"),
             action: #selector(handleOpenIconPicker),
@@ -470,6 +484,7 @@ public final class StatusItemController: NSObject {
         enabledMenuItem?.title = l10n.string("menu.enable")
         popupAgainMenuItem?.title = l10n.string("menu.popup_again")
         settingsMenuItem?.title = l10n.string("menu.settings")
+        aboutMenuItem?.title = l10n.string("menu.about")
         iconPickerMenuItem?.title = l10n.string("menu.icon_picker")
         debugConsoleMenuItem?.title = l10n.string("menu.debug_console")
         quitMenuItem?.title = l10n.string("menu.quit")
@@ -489,6 +504,10 @@ public final class StatusItemController: NSObject {
 
     @objc public func handleOpenSettings() {
         callbacks.onOpenSettings()
+    }
+
+    @objc public func handleOpenAbout() {
+        callbacks.onOpenAbout()
     }
 
     @objc public func handleOpenIconPicker() {
