@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="BobClip Terminology">
+	<suite name="BobClip Suite" code="BobC" description="Commands and properties for controlling BobClip.">
+		<class name="application" code="capp" description="The BobClip application.">
+			<cocoa class="BobClipApplication"/>
+			<property name="enabled" code="BobE" type="boolean" access="rw" description="Whether BobClip automatic popup activation is enabled.">
+				<cocoa key="scriptingIsEnabled"/>
+			</property>
+		</class>
+		<command name="appear" code="BobCperf" description="Cause the BobClip popup to appear for the current selection or supplied text.">
+			<cocoa class="BobClipAppearCommand"/>
+			<parameter name="for" code="BobT" type="text" optional="yes" description="Optional text to act on instead of the active selection.">
+				<cocoa key="text"/>
+			</parameter>
+		</command>
+		<command name="show settings" code="BobCsett" description="Display the BobClip settings window.">
+			<cocoa class="BobClipShowSettingsCommand"/>
+			<parameter name="pane" code="BobP" type="text" optional="yes" description="Settings pane to open: General, Actions, or App.">
+				<cocoa key="pane"/>
+			</parameter>
+		</command>
+		<command name="show icon picker" code="BobCicon" description="Display the BobClip icon picker window.">
+			<cocoa class="BobClipShowIconPickerCommand"/>
+		</command>
+	</suite>
+</dictionary>

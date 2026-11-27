@@ -1,0 +1,2804 @@
+import AppKit
+import ApplicationServices
+import XCTest
+@testable import AppShell
+import BobClipCore
+import ExtensionsRuntime
+import Foundation
+import PlatformServices
+@testable import SelectionEngine
+@testable import UISystem
+
+@MainActor
+final class BobClipEndToEndTests: XCTestCase {
+    func testMultiLanguageSwitchingUpdatesBuiltInPopupDescriptors() async throws {
+        let suite = "com.bobclip.integration.l10n.\(UUID().uuidString)"
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            appLanguage: .english
+        )
+        defer {
+            userDefaults.removePersistentDomain(forName: suite)
+            BobClipL10n.shared.setLanguage(.system)
+        }
+
+        await coordinator.start()
+
+        let sampleText = "https://example.com hello"
+        let analysis = ContentIntelligence.analyze(text: sampleText)
+        let context = SelectionContext(
+            text: sampleText,
+            trigger: .manual,
+            grabStrategy: .accessibility,
+            extracted: analysis.extracted,
+            stats: analysis.stats,
+            canCopy: true,
+            canCut: true,
+            canPaste: true
+        )
+
+        func titles(for language: AppLanguage) async -> Set<String> {
+            coordinator.settingsViewModel.appLanguage = language
+            XCTAssertEqual(BobClipL10n.shared.currentLanguage, language)
+            let descriptors = await coordinator.buildPopupDescriptors(for: context)
+            return Set(descriptors.map(\.title))
+        }
+
+        let enTitles = await titles(for: .english)
+        XCTAssertTrue(enTitles.isSuperset(of: ["Copy", "Cut", "Paste", "Open Link", "Search"]))
+
+        let esTitles = await titles(for: .spanish)
+        XCTAssertTrue(esTitles.isSuperset(of: ["Copiar", "Cortar", "Pegar", "Abrir enlace", "Buscar"]))
+
+        let zhHansTitles = await titles(for: .simplifiedChinese)
+        XCTAssertTrue(zhHansTitles.isSuperset(of: ["拷贝", "剪切", "粘贴", "打开链接", "搜索"]))
+
+        let zhHKTitles = await titles(for: .traditionalChineseHK)
+        XCTAssertTrue(zhHKTitles.isSuperset(of: ["拷貝", "剪下", "貼上", "開啟連結", "搜尋"]))
+
+        let rootURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let plistURL = rootURL.appendingPathComponent("Resources/Info.plist")
+        let plistData = try Data(contentsOf: plistURL)
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any])
+        let localizations = try XCTUnwrap(plist["CFBundleLocalizations"] as? [String])
+        XCTAssertEqual(Set(localizations), Set(["en", "es", "zh-Hans", "zh-Hant", "zh-HK"]))
+
+        let statusController = StatusItemController()
+        statusController.refreshLocalizedTitles()
+        let settingsController = SettingsWindowController(viewModel: coordinator.settingsViewModel)
+        XCTAssertEqual(settingsController.window?.title, BobClipL10n.shared.string("settings.window.title"))
+
+        await coordinator.stop()
+    }
+
+    private func makeIsolatedCoordinator(
+        suiteName: String = "com.bobclip.integration.\(UUID().uuidString)",
+        startHTTPServer: Bool = false,
+        scriptRunner: (any ScriptRunning)? = nil,
+        browserIntegration: (any BrowserQuerying)? = nil,
+        cursorDetector: (any CursorDetecting)? = nil,
+        selectionGrabber: (any SelectionGrabbing)? = nil,
+        pasteboardBackend: InMemoryPasteboardBackend? = nil,
+        persistenceStore: CoreDataPersistenceStore? = nil,
+        bundledExtensionsDirectory: URL? = nil,
+        recordedURLs: LockList<URL>? = nil,
+        recordedCombos: LockList<KeyComboSpec>? = nil,
+        appLanguage: AppLanguage = .english,
+        accessibilityTrustProvider: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() },
+        checkAccessibilityOnLaunch: Bool = false,
+        accessibilitySettingsOpener: (@MainActor @Sendable () -> Void)? = nil
+    ) throws -> (
+        coordinator: AppCoordinator,
+        pasteboardBackend: InMemoryPasteboardBackend,
+        keychainStore: InMemoryKeychainStore,
+        userDefaults: UserDefaults
+    ) {
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.appLanguage = appLanguage
+        BobClipL10n.shared.setLanguage(appLanguage)
+        let persistence: CoreDataPersistenceStore
+        if let persistenceStore {
+            persistence = persistenceStore
+        } else {
+            let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+            persistence = CoreDataPersistenceStore(stack: stack)
+        }
+        let keychainStore = InMemoryKeychainStore()
+        let keychainService = ExtensionKeychainService(store: keychainStore)
+        let resolvedPasteboardBackend = pasteboardBackend ?? InMemoryPasteboardBackend()
+        let pasteboard = PasteboardController(backend: resolvedPasteboardBackend)
+
+        let urlBox = recordedURLs ?? LockList<URL>()
+        let comboBox = recordedCombos ?? LockList<KeyComboSpec>()
+        let tempExtDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BobClipIntegrationExts-\(UUID().uuidString)", isDirectory: true)
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: keychainService,
+            scriptRunner: scriptRunner,
+            browserIntegration: browserIntegration,
+            pasteboard: pasteboard,
+            cursorDetector: cursorDetector ?? CursorDetector(),
+            selectionGrabber: selectionGrabber,
+            iconRenderer: IconRenderer(userDefaults: userDefaults, allowHttpIcons: false),
+            statusHUDController: StatusHUDController(),
+            extensionsDirectory: tempExtDir,
+            bundledExtensionsDirectory: bundledExtensionsDirectory,
+            urlOpener: { url, _, _ in
+                urlBox.append(url)
+            },
+            keyComboPoster: { combo in
+                comboBox.append(combo)
+            },
+            accessibilityTrustProvider: accessibilityTrustProvider,
+            startLocalHTTPServerOnLaunch: startHTTPServer,
+            startEventMonitorOnLaunch: false,
+            checkAccessibilityOnLaunch: checkAccessibilityOnLaunch,
+            accessibilitySettingsOpener: accessibilitySettingsOpener
+        )
+        return (coordinator, resolvedPasteboardBackend, keychainStore, userDefaults)
+    }
+
+    func testHeadlessSmokeAndStartupSeeding() async throws {
+        XCTAssertEqual(AppShellBootstrap.runHeadlessSmokeTest(), 0)
+
+        let suite = "com.bobclip.integration.seed.\(UUID().uuidString)"
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(suiteName: suite)
+        defer {
+            userDefaults.removePersistentDomain(forName: suite)
+        }
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        let items = try await coordinator.persistenceStore.loadLayoutItems()
+        XCTAssertEqual(items.count, 8)
+        XCTAssertEqual(coordinator.settingsViewModel.layoutItems.count, 8)
+        XCTAssertGreaterThanOrEqual(coordinator.settingsViewModel.packagesByExtensionID.count, 8)
+    }
+
+    func testInceptionSnippetDetectionInstallPersistenceAndJSExecution() async throws {
+        let suite = "com.bobclip.integration.inception.\(UUID().uuidString)"
+        let (coordinator, pasteboardBackend, _, userDefaults) = try makeIsolatedCoordinator(suiteName: suite)
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+
+        let snippet = """
+        // #popclip
+        // name: ShoutCase
+        // after: copy-result
+        return popclip.input.text.toUpperCase();
+        """
+
+        let analysis = ContentIntelligence.analyze(text: snippet)
+        let selectionForSnippet = SelectionContext(
+            text: snippet,
+            trigger: .manual,
+            grabStrategy: .accessibility,
+            extracted: analysis.extracted,
+            stats: analysis.stats,
+            canCopy: true
+        )
+
+        let descriptors = await coordinator.buildPopupDescriptors(for: selectionForSnippet)
+        let installDescriptor = try XCTUnwrap(
+            descriptors.first { $0.title == "Install ShoutCase" }
+        )
+
+        // Execute inline Inception install action
+        let installResult = try await coordinator.executeDescriptor(
+            id: installDescriptor.id,
+            context: selectionForSnippet
+        )
+        XCTAssertEqual(installResult?.succeeded, true)
+
+        let storedPackages = try await coordinator.persistenceStore.loadAllPackages()
+        XCTAssertEqual(storedPackages.count, 1)
+        let installedID = try XCTUnwrap(storedPackages.first?.identifier)
+
+        // Now select normal text and verify ShoutCase appears and executes via JSRuntimeEngine
+        let plainText = "hello bobclip"
+        let plainSelection = SelectionContext(
+            text: plainText,
+            trigger: .drag,
+            grabStrategy: .accessibility,
+            stats: ContentIntelligence.stats(for: plainText),
+            canCopy: true
+        )
+
+        let plainDescriptors = await coordinator.buildPopupDescriptors(for: plainSelection)
+        let shoutDescriptor = try XCTUnwrap(
+            plainDescriptors.first { $0.title == "ShoutCase" }
+        )
+
+        let execResult = try await coordinator.executeDescriptor(
+            id: shoutDescriptor.id,
+            context: plainSelection
+        )
+        XCTAssertEqual(execResult?.succeeded, true)
+        XCTAssertEqual(execResult?.outputText, "HELLO BOBCLIP")
+
+        // after: copy-result writes result to pasteboard
+        let copied = await coordinator.pasteboard.readText()
+        XCTAssertEqual(copied, "HELLO BOBCLIP")
+        _ = installedID
+        _ = pasteboardBackend
+
+        await coordinator.stop()
+    }
+
+    func testPolicyFilteringBuiltInsAndPopupLayoutPlan() async throws {
+        let suite = "com.bobclip.integration.policy.\(UUID().uuidString)"
+        let recordedURLs = LockList<URL>()
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            recordedURLs: recordedURLs
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+
+        // Exclude Safari + blocked website rule
+        try await coordinator.persistenceStore.saveAppRules([
+            AppRule(bundleIdentifier: "com.apple.Safari", mode: .exclude, isEnabled: true)
+        ])
+        try await coordinator.persistenceStore.saveWebsiteRules([
+            WebsiteRule(pattern: "*.blocked.example", mode: .exclude, isEnabled: true)
+        ])
+
+        let blockedDecision = await coordinator.policyPipeline.shouldTrigger(
+            trigger: .drag,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.apple.Safari",
+                cursorCategory: .iBeam
+            )
+        )
+        XCTAssertFalse(blockedDecision.allowed)
+
+        let blockedWebDecision = await coordinator.policyPipeline.shouldTrigger(
+            trigger: .drag,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.apple.TextEdit",
+                browserURL: URL(string: "https://app.blocked.example/page"),
+                cursorCategory: .iBeam
+            )
+        )
+        XCTAssertFalse(blockedWebDecision.allowed)
+
+        // Valid URL selection in TextEdit
+        let urlText = "https://swift.org"
+        let urlContext = SelectionContext(
+            text: urlText,
+            trigger: .drag,
+            grabStrategy: .accessibility,
+            environment: EnvironmentContext(bundleIdentifier: "com.apple.TextEdit", cursorCategory: .iBeam),
+            extracted: ContentIntelligence.extractData(from: urlText),
+            stats: ContentIntelligence.stats(for: urlText),
+            canCopy: true,
+            canCut: false,
+            canPaste: false
+        )
+
+        let descriptors = await coordinator.buildPopupDescriptors(for: urlContext)
+        let titles = descriptors.map(\.title)
+        XCTAssertTrue(titles.contains("Copy"))
+        XCTAssertTrue(titles.contains("Search"))
+        XCTAssertTrue(titles.contains("Open Link"))
+        XCTAssertFalse(titles.contains("Cut"))
+        XCTAssertFalse(titles.contains("Paste"))
+
+        // Verify PopupLayoutEngine builds a valid layout plan from coordinator descriptors
+        let plan = PopupLayoutEngine.layout(
+            items: descriptors,
+            configuration: PopupLayoutConfiguration()
+        )
+        XCTAssertFalse(plan.pages.isEmpty)
+
+        // Execute Open Link and verify URL opener received swift.org
+        let openLinkDescriptor = try XCTUnwrap(descriptors.first { $0.title == "Open Link" })
+        let result = try await coordinator.executeDescriptor(id: openLinkDescriptor.id, context: urlContext)
+        XCTAssertEqual(result?.succeeded, true)
+        XCTAssertEqual(recordedURLs.values.first?.absoluteString, "https://swift.org")
+
+        await coordinator.stop()
+    }
+
+    func testURLSchemeRouterCallbackAndKeychainIntegration() async throws {
+        let suite = "com.bobclip.integration.url.\(UUID().uuidString)"
+        let (coordinator, _, keychainStore, userDefaults) = try makeIsolatedCoordinator(suiteName: suite)
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+
+        let callbackURL = try XCTUnwrap(URL(string: "bobclip://callback/com.bobclip.test/oauth?code=abc123"))
+        let routeResult = await coordinator.handleIncomingURL(callbackURL)
+        XCTAssertEqual(routeResult?.handled, true)
+        XCTAssertEqual(routeResult?.action, "callback")
+
+        let storedSecret = try keychainStore.getString(
+            service: "com.bobclip.ext.com.bobclip.test",
+            account: "oauth_callback",
+            scope: .local
+        )
+        XCTAssertNotNil(storedSecret)
+        XCTAssertTrue(storedSecret?.contains("abc123") == true)
+
+        await coordinator.stop()
+    }
+
+    func testURLSchemeInstallZipPersistsAndExecutesExtension() async throws {
+        let suite = "com.bobclip.integration.zip.\(UUID().uuidString)"
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(suiteName: suite)
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+
+        let configYAML = """
+        name: ReverseZip
+        identifier: com.bobclip.test.reversezip
+        icon: custom.svg
+        javascript: |
+          return popclip.input.text.split("").reverse().join("");
+        after: copy-result
+        """
+        let svgIcon = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
+        """
+        let zipData = try ZipArchiveExtractor.createArchive(
+            entries: [
+                ("ReverseZip.bobclipext/Config.yaml", Data(configYAML.utf8)),
+                ("ReverseZip.bobclipext/custom.svg", Data(svgIcon.utf8))
+            ],
+            compress: true
+        )
+        let base64 = zipData.base64EncodedString()
+        var components = URLComponents()
+        components.scheme = "bobclip"
+        components.host = "install-zip"
+        components.queryItems = [URLQueryItem(name: "data", value: base64)]
+        let installURL = try XCTUnwrap(components.url)
+
+        let routeResult = await coordinator.handleIncomingURL(installURL)
+        XCTAssertEqual(routeResult?.handled, true)
+        XCTAssertEqual(routeResult?.action, "install-zip")
+
+        let stored = try await coordinator.persistenceStore.loadPackage(identifier: "com.bobclip.test.reversezip")
+        XCTAssertEqual(stored?.packageName, "ReverseZip")
+
+        // Verify RuntimeSystemServices pasteboard wiring and on-disk package materialization
+        XCTAssertNotNil(coordinator.actionExecutor.systemServices.pasteboard)
+        XCTAssertNotNil(coordinator.actionExecutor.systemServices.onOpenSettings)
+        let summary = try XCTUnwrap(coordinator.installedPackagesByID["com.bobclip.test.reversezip"]?.summary)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: summary.packageURL.appendingPathComponent("Config.yaml").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: summary.packageURL.appendingPathComponent("custom.svg").path))
+
+        // Verify live DefaultsStore changes propagate to EventMonitorService.gestureDetector
+        let defaultsStore = coordinator.defaultsStore
+        defaultsStore.dragTriggerEnabled = false
+        _ = coordinator.eventMonitor.gestureDetector.process(.mouseDown(location: ScreenPoint(x: 10, y: 10), timestamp: 1.0, clickCount: 1, modifiers: []))
+        _ = coordinator.eventMonitor.gestureDetector.process(.mouseDragged(location: ScreenPoint(x: 80, y: 10), timestamp: 1.1, modifiers: []))
+        let suppressedDrag = coordinator.eventMonitor.gestureDetector.process(.mouseUp(location: ScreenPoint(x: 80, y: 10), timestamp: 1.2, clickCount: 1, modifiers: []))
+        XCTAssertNil(suppressedDrag.trigger)
+        defaultsStore.dragTriggerEnabled = true
+        _ = coordinator.eventMonitor.gestureDetector.process(.mouseDown(location: ScreenPoint(x: 10, y: 10), timestamp: 2.0, clickCount: 1, modifiers: []))
+        _ = coordinator.eventMonitor.gestureDetector.process(.mouseDragged(location: ScreenPoint(x: 80, y: 10), timestamp: 2.1, modifiers: []))
+        let allowedDrag = coordinator.eventMonitor.gestureDetector.process(.mouseUp(location: ScreenPoint(x: 80, y: 10), timestamp: 2.2, clickCount: 1, modifiers: []))
+        XCTAssertEqual(allowedDrag.trigger?.kind, .drag)
+
+        let context = SelectionContext(text: "abc", canCopy: true)
+        let descriptors = await coordinator.buildPopupDescriptors(for: context)
+        let reverseDesc = try XCTUnwrap(descriptors.first { $0.title == "ReverseZip" })
+        XCTAssertEqual(reverseDesc.packageBaseURL, summary.packageURL)
+        XCTAssertNotNil(reverseDesc.iconContext?.assetData(for: "custom.svg"))
+        let iconSpec = try XCTUnwrap(reverseDesc.icon)
+        let renderedCustomIcon = try await coordinator.iconRenderer.renderIcon(
+            ParsedIconSpecifier(specifier: iconSpec),
+            targetSize: ScreenSize(width: 24, height: 24),
+            scaleFactor: 2.0,
+            packageBaseURLOverride: reverseDesc.packageBaseURL
+        )
+        XCTAssertEqual(renderedCustomIcon?.format, .png)
+        XCTAssertFalse(renderedCustomIcon?.imageData.isEmpty ?? true)
+        let exec = try await coordinator.executeDescriptor(id: reverseDesc.id, context: context)
+        XCTAssertEqual(exec?.succeeded, true)
+        XCTAssertEqual(exec?.outputText, "cba")
+        let copied = await coordinator.pasteboard.readText()
+        XCTAssertEqual(copied, "cba")
+
+        await coordinator.stop()
+    }
+
+    func testLocalHTTPServerLifecycleAndShutdown() async throws {
+        let suite = "com.bobclip.integration.http.life.\(UUID().uuidString)"
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            startHTTPServer: true
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+        XCTAssertTrue(coordinator.httpServer.isRunning)
+        let boundPort = try XCTUnwrap(coordinator.httpServer.boundPort)
+        XCTAssertTrue(LocalHTTPServer.defaultPortRange.contains(boundPort))
+        XCTAssertEqual(coordinator.httpServer.boundHost, "127.0.0.1")
+        XCTAssertEqual(coordinator.httpServer.baseURL?.absoluteString, "http://127.0.0.1:\(boundPort)")
+
+        await coordinator.stop()
+        XCTAssertFalse(coordinator.httpServer.isRunning)
+    }
+
+    func testLocalHTTPServerHealthIconAndParseConfigIntegration() async throws {
+        let suite = "com.bobclip.integration.http.\(UUID().uuidString)"
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            startHTTPServer: true
+        )
+        userDefaults.set(true, forKey: LocalHTTPServer.enableTestServerDefaultKey)
+        defer {
+            userDefaults.removePersistentDomain(forName: suite)
+        }
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        let baseURL = try XCTUnwrap(coordinator.httpServer.baseURL)
+
+        let (healthData, healthResponse) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("health"))
+        let httpHealth = try XCTUnwrap(healthResponse as? HTTPURLResponse)
+        XCTAssertEqual(httpHealth.statusCode, 200)
+        let healthPayload = try JSONDecoder().decode(HealthResponsePayload.self, from: healthData)
+        XCTAssertEqual(healthPayload.application, AppInfo.appName)
+
+        var iconComponents = URLComponents(url: baseURL.appendingPathComponent("icon"), resolvingAgainstBaseURL: false)
+        iconComponents?.queryItems = [
+            URLQueryItem(name: "specifier", value: "symbol:star"),
+            URLQueryItem(name: "height", value: "24")
+        ]
+        let iconURL = try XCTUnwrap(iconComponents?.url)
+        let (iconData, iconResponse) = try await URLSession.shared.data(from: iconURL)
+        let httpIcon = try XCTUnwrap(iconResponse as? HTTPURLResponse)
+        XCTAssertEqual(httpIcon.statusCode, 200)
+        XCTAssertEqual(httpIcon.value(forHTTPHeaderField: "Content-Type"), "image/png")
+        XCTAssertFalse(iconData.isEmpty)
+
+        var parseComponents = URLComponents(url: baseURL.appendingPathComponent("parse_config"), resolvingAgainstBaseURL: false)
+        parseComponents?.queryItems = [
+            URLQueryItem(name: "snippet", value: "// #popclip\n// name: ParsedTest\nreturn popclip.input.text;")
+        ]
+        let parseURL = try XCTUnwrap(parseComponents?.url)
+        let (parseData, parseResponse) = try await URLSession.shared.data(from: parseURL)
+        let httpParse = try XCTUnwrap(parseResponse as? HTTPURLResponse)
+        XCTAssertEqual(httpParse.statusCode, 200)
+        let parsedSummary = try JSONDecoder().decode(ExtensionPackageSummary.self, from: parseData)
+        XCTAssertEqual(parsedSummary.name, "ParsedTest")
+    }
+
+    func testAppleScriptCommandValidationAndDropClassifier() {
+        let validCommand = BobClipShowSettingsCommand()
+        validCommand.arguments = ["pane": "Actions"]
+        _ = validCommand.performDefaultImplementation()
+        XCTAssertEqual(validCommand.scriptErrorNumber, 0)
+
+        let invalidCommand = BobClipShowSettingsCommand()
+        invalidCommand.arguments = ["pane": "NonExistentPane"]
+        _ = invalidCommand.performDefaultImplementation()
+        XCTAssertNotEqual(invalidCommand.scriptErrorNumber, 0)
+
+        let fileClassification = StatusItemDropHandler.classify(
+            urls: [URL(fileURLWithPath: "/tmp/Demo.popclipextz")],
+            text: nil
+        )
+        XCTAssertEqual(fileClassification, .extensionFiles([URL(fileURLWithPath: "/tmp/Demo.popclipextz")]))
+
+        let snippetClassification = StatusItemDropHandler.classify(
+            urls: [],
+            text: "// #popclip\n// name: Quick\nreturn popclip.input.text;"
+        )
+        if case .snippetText(let text) = snippetClassification {
+            XCTAssertTrue(text.contains("Quick"))
+        } else {
+            XCTFail("Expected snippet classification")
+        }
+
+        let unsupported = StatusItemDropHandler.classify(
+            urls: [URL(fileURLWithPath: "/tmp/photo.png")],
+            text: "just regular text"
+        )
+        XCTAssertEqual(unsupported, .unsupported)
+    }
+
+    func testBundleResourcesAndSDEFInvariants() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let resourcesDir = repoRoot.appendingPathComponent("Resources", isDirectory: true)
+
+        let requiredFiles = [
+            "Info.plist",
+            "BobClip.entitlements",
+            "BobClipScriptRunner-Info.plist",
+            "BobClipScriptRunner.entitlements",
+            "BobClip.sdef",
+            "AuthResponse.html",
+            "BobClip.icns",
+            "Assets.xcassets/AppIcon.appiconset/Contents.json",
+            "Extensions/nextai-translator.popclipextz",
+            "en.lproj/Localizable.strings",
+            "en.lproj/InfoPlist.strings",
+            "es.lproj/Localizable.strings",
+            "es.lproj/InfoPlist.strings",
+            "zh-Hans.lproj/Localizable.strings",
+            "zh-Hans.lproj/InfoPlist.strings",
+            "zh-Hant.lproj/Localizable.strings",
+            "zh-Hant.lproj/InfoPlist.strings",
+            "zh-HK.lproj/Localizable.strings",
+            "zh-HK.lproj/InfoPlist.strings"
+        ]
+        for file in requiredFiles {
+            XCTAssertTrue(
+                FileManager.default.fileExists(atPath: resourcesDir.appendingPathComponent(file).path),
+                "Missing required resource \(file)"
+            )
+        }
+
+        let infoData = try Data(contentsOf: resourcesDir.appendingPathComponent("Info.plist"))
+        let plist = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(plist["CFBundleIconFile"] as? String, "BobClip")
+        XCTAssertEqual(plist["CFBundleIconName"] as? String, "AppIcon")
+        XCTAssertEqual(plist["LSUIElement"] as? Bool, true)
+        XCTAssertEqual(plist["NSPrincipalClass"] as? String, "BobClipApplication")
+        XCTAssertEqual(plist["OSAScriptingDefinition"] as? String, "BobClip.sdef")
+        let urlTypes = try XCTUnwrap(plist["CFBundleURLTypes"] as? [[String: Any]])
+        let schemes = try XCTUnwrap(urlTypes.first?["CFBundleURLSchemes"] as? [String])
+        XCTAssertTrue(schemes.contains("bobclip"))
+        XCTAssertTrue(schemes.contains("popclip"))
+
+        let docTypes = try XCTUnwrap(plist["CFBundleDocumentTypes"] as? [[String: Any]])
+        let docExtensions = Set(docTypes.flatMap { ($0["CFBundleTypeExtensions"] as? [String]) ?? [] })
+        XCTAssertTrue(docExtensions.isSuperset(of: ["popclipext", "popclipextz", "bobclipext", "bobclipextz"]))
+
+        let sdef = try String(contentsOf: resourcesDir.appendingPathComponent("BobClip.sdef"), encoding: .utf8)
+        XCTAssertTrue(sdef.contains("BobClip Suite"))
+        XCTAssertTrue(sdef.contains("code=\"BobC\""))
+        XCTAssertTrue(sdef.contains("code=\"BobE\""))
+        XCTAssertTrue(sdef.contains("code=\"BobCperf\""))
+        XCTAssertTrue(sdef.contains("code=\"BobCsett\""))
+        XCTAssertTrue(sdef.contains("code=\"BobCicon\""))
+    }
+
+    func testNextAITranslatorBundledSeedingIconRenderingAndExecution() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundledExtsDir = repoRoot.appendingPathComponent("Resources/Extensions", isDirectory: true)
+        let archiveURL = bundledExtsDir.appendingPathComponent("nextai-translator.popclipextz")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archiveURL.path))
+
+        let suite = "com.bobclip.integration.nextai.\(UUID().uuidString)"
+        let recordingRunner = RecordingScriptRunner()
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            scriptRunner: recordingRunner,
+            bundledExtensionsDirectory: bundledExtsDir
+        )
+        defer {
+            userDefaults.removePersistentDomain(forName: suite)
+        }
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        let targetID = "xyz.yetone.apps.openai-translator.clip-extensions.popclip"
+        let itemsAfterSeed = try await coordinator.persistenceStore.loadLayoutItems()
+        XCTAssertEqual(itemsAfterSeed.count, 9)
+        XCTAssertTrue(itemsAfterSeed.contains(where: { $0.canonical == targetID && $0.enabled }))
+
+        let seededList = userDefaults.stringArray(forKey: AppCoordinator.seededBundledExtensionIDsKey) ?? []
+        XCTAssertTrue(seededList.contains(targetID))
+
+        // Removing the seeded item must not re-seed it on a subsequent start.
+        let filteredItems = itemsAfterSeed.filter { $0.canonical != targetID }
+        try await coordinator.persistenceStore.saveLayoutItems(filteredItems)
+        let secondCoordinator = try AppCoordinator(
+            defaultsStore: DefaultsStore(defaults: userDefaults),
+            userDefaults: userDefaults,
+            persistenceStore: coordinator.persistenceStore,
+            keychainService: coordinator.keychainService,
+            scriptRunner: recordingRunner,
+            pasteboard: coordinator.pasteboard,
+            bundledExtensionsDirectory: bundledExtsDir,
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: false,
+            checkAccessibilityOnLaunch: false
+        )
+        await secondCoordinator.start()
+        let itemsAfterRestart = try await secondCoordinator.persistenceStore.loadLayoutItems()
+        XCTAssertFalse(itemsAfterRestart.contains(where: { $0.canonical == targetID }))
+        await secondCoordinator.stop()
+
+        // Re-install via BobClipAppDelegate file URL handling.
+        let delegate = BobClipAppDelegate()
+        await delegate.handleOpenURLs([archiveURL], using: coordinator)
+        let itemsAfterInstall = try await coordinator.persistenceStore.loadLayoutItems()
+        XCTAssertTrue(itemsAfterInstall.contains(where: { $0.canonical == targetID && $0.enabled }))
+
+        let selectedText = "Hello world"
+        let context = SelectionContext(
+            text: selectedText,
+            trigger: .drag,
+            grabStrategy: .accessibility,
+            canCopy: true
+        )
+        let descriptors = await coordinator.buildPopupDescriptors(for: context)
+        let nextAIDesc = try XCTUnwrap(descriptors.first(where: { $0.title == "NextAI Translator" }))
+
+        // Verify its bundled PNG icon renders cleanly through IconRenderer.
+        let spec = try XCTUnwrap(nextAIDesc.icon)
+        let assetLoader: PackageAssetLoader? = nextAIDesc.iconContext.map { ctx in
+            let files = ctx.filesByRelativePath
+            return { @Sendable relativePath in files[relativePath] }
+        }
+        let renderedIcon = try await coordinator.iconRenderer.renderIcon(
+            ParsedIconSpecifier(specifier: spec),
+            targetSize: ScreenSize(width: 24, height: 24),
+            scaleFactor: 2.0,
+            packageBaseURLOverride: nextAIDesc.iconContext?.packageBaseURL,
+            packageAssetLoaderOverride: assetLoader
+        )
+        let pngBytes = try XCTUnwrap(renderedIcon?.imageData)
+        XCTAssertTrue(pngBytes.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+
+        // Verify executing the popup action runs nextai-translator.sh with selection text in environment.
+        let execResult = try await coordinator.executeDescriptor(id: nextAIDesc.id, context: context)
+        XCTAssertEqual(execResult?.succeeded, true)
+
+        let recordedCalls = recordingRunner.shellCalls
+        XCTAssertEqual(recordedCalls.count, 1)
+        let call = try XCTUnwrap(recordedCalls.first)
+        XCTAssertEqual(call.shellMode, .login)
+        XCTAssertEqual(call.environment["POPCLIP_TEXT"], selectedText)
+        XCTAssertTrue(call.script.contains("/tmp/openai-translator.sock"))
+    }
+
+    func testNextAITranslatorWordSelectionEndToEndPipeline() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundledExtsDir = repoRoot.appendingPathComponent("Resources/Extensions", isDirectory: true)
+        let targetID = "xyz.yetone.apps.openai-translator.clip-extensions.popclip"
+
+        let suite = "com.bobclip.integration.nextai.wordselect.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        // Simulate an existing user upgrading from a previous version that only had the 8 built-in items.
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+        try await persistence.seedDefaultLayoutIfNeeded()
+        let preUpgradeItems = try await persistence.loadLayoutItems()
+        XCTAssertEqual(preUpgradeItems.count, 8)
+
+        let pasteboardBackend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("Original Clipboard".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: pasteboardBackend)
+        let stubCursor = StubCursorDetector(category: .iBeam)
+        let stubAX = StubAccessibilityInspector()
+        let stubKeyPoster = StubKeyEventPoster()
+        let stubBrowser = StubBrowserIntegration()
+        let grabEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: stubAX,
+            keyPoster: stubKeyPoster,
+            configuration: SelectionGrabEngine.Configuration(
+                pasteboardPollTimeout: 0.2,
+                pasteboardPollInterval: 0.005,
+                pasteboardRestoreDelay: 0.01
+            )
+        )
+        let recordingRunner = RecordingScriptRunner()
+
+        let (coordinator, _, _, _) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            scriptRunner: recordingRunner,
+            browserIntegration: stubBrowser,
+            cursorDetector: stubCursor,
+            selectionGrabber: grabEngine,
+            pasteboardBackend: pasteboardBackend,
+            persistenceStore: persistence,
+            bundledExtensionsDirectory: bundledExtsDir
+        )
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        // Upgrade seeding must append and enable NextAI Translator as item #9.
+        let seededItems = try await persistence.loadLayoutItems()
+        XCTAssertEqual(seededItems.count, 9)
+        XCTAssertTrue(seededItems.contains(where: { $0.canonical == targetID && $0.enabled }))
+
+        // 1. Double-click word selection in TextEdit (Accessibility grab)
+        stubCursor.setCategory(.iBeam)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "serendipity",
+            selectionBounds: ScreenRect(x: 200, y: 300, width: 88, height: 20),
+            axRole: "AXTextArea",
+            isEditable: false,
+            capabilities: AccessibilityCapabilities(canCopy: true, canCut: false, canPaste: false)
+        ))
+        _ = coordinator.eventMonitor.gestureDetector.process(.mouseDown(
+            location: ScreenPoint(x: 240, y: 310),
+            timestamp: 10.0,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.apple.TextEdit"
+        ))
+        _ = coordinator.eventMonitor.gestureDetector.process(.mouseUp(
+            location: ScreenPoint(x: 240, y: 310),
+            timestamp: 10.04,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.apple.TextEdit"
+        ))
+        _ = coordinator.eventMonitor.gestureDetector.process(.mouseDown(
+            location: ScreenPoint(x: 241, y: 310),
+            timestamp: 10.12,
+            clickCount: 2,
+            modifiers: [],
+            bundleIdentifier: "com.apple.TextEdit"
+        ))
+        let doubleClickOut = coordinator.eventMonitor.gestureDetector.process(.mouseUp(
+            location: ScreenPoint(x: 241, y: 310),
+            timestamp: 10.16,
+            clickCount: 2,
+            modifiers: [],
+            bundleIdentifier: "com.apple.TextEdit"
+        ))
+        let doubleClickTrigger = try XCTUnwrap(doubleClickOut.trigger)
+        XCTAssertEqual(doubleClickTrigger.kind, .multiClick)
+        XCTAssertEqual(doubleClickTrigger.clickCount, 2)
+
+        await coordinator.handleTriggerEvent(doubleClickTrigger)
+        let doubleClickCtx = try XCTUnwrap(coordinator.lastSelectionContext)
+        XCTAssertEqual(doubleClickCtx.text, "serendipity")
+        XCTAssertEqual(doubleClickCtx.trigger, .multiClick)
+        XCTAssertEqual(doubleClickCtx.grabStrategy, .accessibility)
+
+        let descriptors1 = await coordinator.buildPopupDescriptors(for: doubleClickCtx)
+        let nextAI1 = try XCTUnwrap(descriptors1.first(where: { $0.title == "NextAI Translator" }))
+        let plan1 = PopupLayoutEngine.layout(items: descriptors1, configuration: PopupLayoutConfiguration())
+        let allSlots1 = plan1.pages.flatMap(\.selectableSlots)
+        XCTAssertTrue(allSlots1.contains(where: { $0.kind.itemDescriptor?.id == nextAI1.id }))
+
+        let exec1 = try await coordinator.executeDescriptor(id: nextAI1.id, context: doubleClickCtx)
+        XCTAssertEqual(exec1?.succeeded, true)
+        XCTAssertEqual(recordingRunner.shellCalls.last?.environment["POPCLIP_TEXT"], "serendipity")
+
+        // 2. Drag word selection of CJK word in Safari (.pointingHand) and Terminal (.arrow — lenient terminal cursor rule)
+        for (bundleID, cursorCat, word) in [
+            ("com.apple.Safari", CursorCategory.pointingHand, "划词翻译"),
+            ("com.apple.Terminal", CursorCategory.arrow, "翻訳")
+        ] {
+            stubCursor.setCategory(cursorCat)
+            stubAX.setProbeResult(AccessibilityProbeResult(
+                selectedText: word,
+                selectionBounds: ScreenRect(x: 150, y: 260, width: 64, height: 20),
+                axRole: "AXStaticText",
+                capabilities: AccessibilityCapabilities(canCopy: true)
+            ))
+            _ = coordinator.eventMonitor.gestureDetector.process(.mouseDown(
+                location: ScreenPoint(x: 150, y: 270),
+                timestamp: 20.0,
+                clickCount: 1,
+                modifiers: [],
+                bundleIdentifier: bundleID
+            ))
+            _ = coordinator.eventMonitor.gestureDetector.process(.mouseDragged(
+                location: ScreenPoint(x: 210, y: 270),
+                timestamp: 20.06,
+                modifiers: []
+            ))
+            let dragOut = coordinator.eventMonitor.gestureDetector.process(.mouseUp(
+                location: ScreenPoint(x: 210, y: 270),
+                timestamp: 20.12,
+                clickCount: 1,
+                modifiers: [],
+                bundleIdentifier: bundleID
+            ))
+            let dragTrigger = try XCTUnwrap(dragOut.trigger)
+            XCTAssertEqual(dragTrigger.kind, .drag)
+
+            await coordinator.handleTriggerEvent(dragTrigger)
+            let grabbed = try XCTUnwrap(coordinator.lastSelectionContext)
+            XCTAssertEqual(grabbed.text, word)
+            XCTAssertEqual(grabbed.environment.bundleIdentifier, bundleID)
+
+            let descs = await coordinator.buildPopupDescriptors(for: grabbed)
+            let nextAIDesc = try XCTUnwrap(descs.first(where: { $0.title == "NextAI Translator" }))
+            let exec = try await coordinator.executeDescriptor(id: nextAIDesc.id, context: grabbed)
+            XCTAssertEqual(exec?.succeeded, true)
+            XCTAssertEqual(recordingRunner.shellCalls.last?.environment["POPCLIP_TEXT"], word)
+        }
+
+        // 3. Fallback grab strategies: .pasteboard (Obsidian), .keyboardCopy (JetBrains), .blindKeyboard (Ghostty)
+        //    plus clipboard restoration verification.
+        stubCursor.setCategory(.arrow)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXWebArea",
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        stubAX.setOnTriggerEditCopy {
+            await pasteboardBackend.simulateCopy(text: "ephemeral")
+            return true
+        }
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .multiClick,
+            location: ScreenPoint(x: 100, y: 100),
+            clickCount: 2,
+            bundleIdentifier: "md.obsidian"
+        ))
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "ephemeral")
+        XCTAssertEqual(coordinator.lastSelectionContext?.grabStrategy, .pasteboard)
+        await grabEngine.waitForPendingPasteboardRestores()
+        let restoredAfterObsidian = await pasteboard.readText()
+        XCTAssertEqual(restoredAfterObsidian, "Original Clipboard")
+
+        // KeyboardCopy in JetBrains IDE (lenient cursor rule)
+        stubCursor.setCategory(.arrow)
+        stubAX.setOnTriggerEditCopy { false }
+        stubKeyPoster.setOnPostCopy {
+            await pasteboardBackend.simulateCopy(text: "refactor")
+            return true
+        }
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .multiClick,
+            location: ScreenPoint(x: 120, y: 120),
+            clickCount: 2,
+            bundleIdentifier: "com.jetbrains.pycharm"
+        ))
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "refactor")
+        XCTAssertEqual(coordinator.lastSelectionContext?.grabStrategy, .keyboardCopy)
+        await grabEngine.waitForPendingPasteboardRestores()
+        let restoredAfterJetBrains = await pasteboard.readText()
+        XCTAssertEqual(restoredAfterJetBrains, "Original Clipboard")
+
+        // BlindKeyboard in Ghostty (no Edit->Copy menu item)
+        stubCursor.setCategory(.iBeam)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                hasEditCopyMenuItem: false,
+                editCopyMenuItemEnabled: false
+            )
+        ))
+        stubKeyPoster.setOnPostCopy {
+            await pasteboardBackend.simulateCopy(text: "terminal")
+            return true
+        }
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .drag,
+            location: ScreenPoint(x: 140, y: 140),
+            bundleIdentifier: "com.mitchellh.ghostty"
+        ))
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "terminal")
+        XCTAssertEqual(coordinator.lastSelectionContext?.grabStrategy, .blindKeyboard)
+        await grabEngine.waitForPendingPasteboardRestores()
+        let restoredAfterGhostty = await pasteboard.readText()
+        XCTAssertEqual(restoredAfterGhostty, "Original Clipboard")
+
+        // 4. Whitespace-only selection hides NextAI Translator; secure text field never leaks passwords.
+        let whitespaceDescriptors = await coordinator.buildPopupDescriptors(
+            for: SelectionContext(text: "   \n\t ", trigger: .drag, grabStrategy: .accessibility, canCopy: true)
+        )
+        XCTAssertFalse(whitespaceDescriptors.contains(where: { $0.title == "NextAI Translator" }))
+
+        let previousContextText = coordinator.lastSelectionContext?.text
+        stubCursor.setCategory(.iBeam)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "super-secret-password",
+            axRole: "AXTextField",
+            axSubrole: "AXSecureTextField",
+            isSecure: true
+        ))
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .multiClick,
+            location: ScreenPoint(x: 100, y: 100),
+            clickCount: 2,
+            bundleIdentifier: "com.apple.Safari"
+        ))
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, previousContextText)
+
+        coordinator.popupController.dismiss()
+    }
+
+    func testNextAITranslatorRealScriptRunnerExecutionAndRetryFlow() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundledExtsDir = repoRoot.appendingPathComponent("Resources/Extensions", isDirectory: true)
+        let targetID = "xyz.yetone.apps.openai-translator.clip-extensions.popclip"
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bobclip-nextai-realsh-\(UUID().uuidString)", isDirectory: true)
+        let shimBinDir = tempRoot.appendingPathComponent("bin", isDirectory: true)
+        let logFile = tempRoot.appendingPathComponent("events.log")
+        let failCountFile = tempRoot.appendingPathComponent("fail-count.txt")
+        try FileManager.default.createDirectory(at: shimBinDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        // Mock `curl`, `open`, and `sleep` to exercise the UNMODIFIED `nextai-translator.sh`
+        // through the real `ScriptRunnerService` without touching `/tmp/openai-translator.sock`
+        // or launching GUI apps during automated tests.
+        let mockCurl = """
+        #!/bin/sh
+        printf "CURL" >> "$BOBCLIP_TEST_LOG"
+        for arg in "$@"; do
+            printf "|%s" "$arg" >> "$BOBCLIP_TEST_LOG"
+        done
+        printf "\\n" >> "$BOBCLIP_TEST_LOG"
+        if [ -f "$BOBCLIP_TEST_FAIL_COUNT" ]; then
+            rem=$(cat "$BOBCLIP_TEST_FAIL_COUNT")
+            if [ "$rem" -gt 0 ] 2>/dev/null; then
+                echo $((rem - 1)) > "$BOBCLIP_TEST_FAIL_COUNT"
+                echo "curl: (7) Failed to connect to nextai-translator" >&2
+                exit 7
+            fi
+        fi
+        printf "ok"
+        exit 0
+        """
+        let mockOpen = """
+        #!/bin/sh
+        printf "OPEN" >> "$BOBCLIP_TEST_LOG"
+        for arg in "$@"; do
+            printf "|%s" "$arg" >> "$BOBCLIP_TEST_LOG"
+        done
+        printf "\\n" >> "$BOBCLIP_TEST_LOG"
+        exit 0
+        """
+        let mockSleep = """
+        #!/bin/sh
+        printf "SLEEP|%s\\n" "$1" >> "$BOBCLIP_TEST_LOG"
+        exit 0
+        """
+        for (name, body) in [("curl", mockCurl), ("open", mockOpen), ("sleep", mockSleep)] {
+            let url = shimBinDir.appendingPathComponent(name)
+            try Data(body.utf8).write(to: url)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+
+        let suite = "com.bobclip.integration.nextai.realsh.\(UUID().uuidString)"
+        let shimRunner = ShimPathScriptRunner(
+            realRunner: ScriptRunnerService(),
+            prependedPath: shimBinDir.path,
+            extraEnvironment: [
+                "BOBCLIP_TEST_LOG": logFile.path,
+                "BOBCLIP_TEST_FAIL_COUNT": failCountFile.path
+            ]
+        )
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            scriptRunner: shimRunner,
+            bundledExtensionsDirectory: bundledExtsDir
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        // Verify the materialized extension directory exists on disk with nextai-translator.sh
+        let materializedPkg = try XCTUnwrap(coordinator.installedPackagesByID[targetID])
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: materializedPkg.summary.packageURL.appendingPathComponent("nextai-translator.sh").path
+        ))
+
+        // 1. Direct success across single word, CJK word, and shell-metacharacter text (no shell expansion/injection)
+        let testWords = [
+            "serendipity",
+            "划词翻译",
+            "don't $HOME \"quote\" `id`"
+        ]
+        for word in testWords {
+            try? FileManager.default.removeItem(at: logFile)
+            let context = SelectionContext(
+                text: word,
+                trigger: .multiClick,
+                grabStrategy: .accessibility,
+                canCopy: true
+            )
+            let descriptors = await coordinator.buildPopupDescriptors(for: context)
+            let nextAIDesc = try XCTUnwrap(descriptors.first(where: { $0.title == "NextAI Translator" }))
+            let result = try await coordinator.executeDescriptor(id: nextAIDesc.id, context: context)
+            XCTAssertEqual(result?.succeeded, true, "Failed for word '\(word)': \(result?.errorMessage ?? "")")
+
+            let logText = try String(contentsOf: logFile, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertEqual(
+                logText,
+                "CURL|-d|\(word)|--unix-socket|/tmp/openai-translator.sock|http://nextai-translator"
+            )
+        }
+
+        // 2. Auto-launch & retry flow when first curl fails (NextAI Translator not yet running)
+        try? FileManager.default.removeItem(at: logFile)
+        try Data("1\n".utf8).write(to: failCountFile)
+        let retryCtx = SelectionContext(text: "translate", trigger: .multiClick, grabStrategy: .accessibility, canCopy: true)
+        let retryDescs = await coordinator.buildPopupDescriptors(for: retryCtx)
+        let retryNextAI = try XCTUnwrap(retryDescs.first(where: { $0.title == "NextAI Translator" }))
+        let retryResult = try await coordinator.executeDescriptor(id: retryNextAI.id, context: retryCtx)
+        XCTAssertEqual(retryResult?.succeeded, true, "Retry flow failed: \(retryResult?.errorMessage ?? "")")
+
+        let retryLines = try String(contentsOf: logFile, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        XCTAssertEqual(retryLines, [
+            "CURL|-d|translate|--unix-socket|/tmp/openai-translator.sock|http://nextai-translator",
+            "OPEN|-g|-a|NextAI Translator",
+            "SLEEP|2",
+            "CURL|-d|translate|--unix-socket|/tmp/openai-translator.sock|http://nextai-translator"
+        ])
+
+        // 3. Failure when both curl attempts fail
+        try? FileManager.default.removeItem(at: logFile)
+        try Data("2\n".utf8).write(to: failCountFile)
+        let failResult = try await coordinator.executeDescriptor(id: retryNextAI.id, context: retryCtx)
+        XCTAssertEqual(failResult?.succeeded, false)
+        XCTAssertTrue(failResult?.errorMessage?.contains("Failed to connect") == true)
+
+        // 4. Verify real ScriptRunnerService `.login` mode works cleanly with materialized workingDirectory
+        let directLoginResult = try await ScriptRunnerService().runShellScript(
+            script: #"printf "%s" "$POPCLIP_TEXT""#,
+            interpreter: nil,
+            shellMode: .login,
+            environment: ["POPCLIP_TEXT": "划词翻译"],
+            standardInput: "划词翻译",
+            workingDirectory: materializedPkg.summary.packageURL,
+            timeout: 5.0
+        )
+        XCTAssertTrue(directLoginResult.succeeded, "stderr: \(directLoginResult.standardError)")
+        XCTAssertEqual(directLoginResult.standardOutput, "划词翻译")
+    }
+
+    func testNextAITranslatorPopupPanelClickTriggersExecution() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundledExtsDir = repoRoot.appendingPathComponent("Resources/Extensions", isDirectory: true)
+
+        let suite = "com.bobclip.integration.nextai.popup.\(UUID().uuidString)"
+        let recordingRunner = RecordingScriptRunner()
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            scriptRunner: recordingRunner,
+            bundledExtensionsDirectory: bundledExtsDir
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+        defer {
+            coordinator.popupController.dismiss()
+            Task { await coordinator.stop() }
+        }
+
+        let context = SelectionContext(
+            text: "serendipity",
+            trigger: .multiClick,
+            grabStrategy: .accessibility,
+            selectionBounds: ScreenRect(x: 300, y: 300, width: 80, height: 20),
+            anchorPoint: ScreenPoint(x: 340, y: 310),
+            canCopy: true
+        )
+        await coordinator.presentPopup(for: context)
+        XCTAssertTrue(coordinator.popupController.isVisible)
+
+        let navState = try XCTUnwrap(coordinator.popupController.currentNavigationState)
+        let nextAISlot = try XCTUnwrap(
+            navState.selectableSlots.first(where: { $0.kind.itemDescriptor?.title == "NextAI Translator" })
+        )
+        let nextAILayoutID = try XCTUnwrap(nextAISlot.kind.itemDescriptor?.layoutItemId)
+
+        // Verify the non-activating popup slot accepts first mouse and claims hitTest over its icon/label subviews.
+        let anchor = try XCTUnwrap(coordinator.popupController.anchorTarget(forLayoutItemID: nextAILayoutID))
+        let slotView = anchor.view
+        XCTAssertTrue(slotView.acceptsFirstMouse(for: nil))
+        let slotCenterInSuperview = NSPoint(x: slotView.frame.midX, y: slotView.frame.midY)
+        XCTAssertTrue(slotView.hitTest(slotCenterInSuperview) === slotView)
+
+        // 1. Trigger NextAI Translator via real AppKit mouseDown + mouseUp on the popup slot view.
+        let windowPoint = slotView.convert(NSPoint(x: slotView.bounds.midX, y: slotView.bounds.midY), to: nil)
+        let windowNumber = slotView.window?.windowNumber ?? 0
+        let downEvent = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: windowPoint,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1.0
+        ))
+        let upEvent = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: windowPoint,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime + 0.02,
+            windowNumber: windowNumber,
+            context: nil,
+            eventNumber: 2,
+            clickCount: 1,
+            pressure: 0.0
+        ))
+        slotView.mouseDown(with: downEvent)
+        slotView.mouseUp(with: upEvent)
+
+        let clickDeadline = Date(timeIntervalSinceNow: 2.0)
+        while recordingRunner.shellCalls.count < 1 && Date() < clickDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertEqual(recordingRunner.shellCalls.count, 1)
+        XCTAssertEqual(recordingRunner.shellCalls.last?.environment["POPCLIP_TEXT"], "serendipity")
+        XCTAssertFalse(coordinator.popupController.isVisible)
+
+        // 2. Re-present popup for a CJK word and trigger NextAI Translator via its assigned keyboard shortcut.
+        let cjkContext = SelectionContext(
+            text: "划词翻译",
+            trigger: .drag,
+            grabStrategy: .accessibility,
+            selectionBounds: ScreenRect(x: 300, y: 300, width: 80, height: 20),
+            anchorPoint: ScreenPoint(x: 340, y: 310),
+            canCopy: true
+        )
+        await coordinator.presentPopup(for: cjkContext)
+        XCTAssertTrue(coordinator.popupController.isVisible)
+
+        let cjkNavState = try XCTUnwrap(coordinator.popupController.currentNavigationState)
+        let cjkSlot = try XCTUnwrap(
+            cjkNavState.selectableSlots.first(where: { $0.kind.itemDescriptor?.title == "NextAI Translator" })
+        )
+        let shortcutNum = try XCTUnwrap(cjkSlot.shortcutNumber)
+        let outcome = coordinator.popupController.dispatchKeyCommand(.number(shortcutNum))
+        if case .triggerAction(let triggeredDescriptor) = outcome {
+            XCTAssertEqual(triggeredDescriptor.title, "NextAI Translator")
+        } else {
+            XCTFail("Expected .triggerAction for NextAI Translator, got \(outcome)")
+        }
+
+        let keyDeadline = Date(timeIntervalSinceNow: 2.0)
+        while recordingRunner.shellCalls.count < 2 && Date() < keyDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+
+        XCTAssertEqual(recordingRunner.shellCalls.count, 2)
+        XCTAssertEqual(recordingRunner.shellCalls.last?.environment["POPCLIP_TEXT"], "划词翻译")
+        XCTAssertFalse(coordinator.popupController.isVisible)
+    }
+
+    func testCursorCapturedBeforeSlowBrowserTabQueryAndPopupSelfClickSuppressed() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundledExtsDir = repoRoot.appendingPathComponent("Resources/Extensions", isDirectory: true)
+
+        let suite = "com.bobclip.integration.nextai.cursororder.\(UUID().uuidString)"
+        let stubCursor = StubCursorDetector(category: .iBeam)
+        let stubAX = StubAccessibilityInspector()
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "epiphany",
+            selectionBounds: ScreenRect(x: 260, y: 320, width: 72, height: 20),
+            axRole: "AXStaticText",
+            capabilities: AccessibilityCapabilities(canCopy: true)
+        ))
+
+        // While the async browser AppleScript query is in flight, mutate the cursor to .resize
+        // (a non-text cursor that PolicyPipeline would reject if cursor were read AFTER the await).
+        let slowBrowser = MutatingSlowBrowserIntegration {
+            stubCursor.setCategory(.resize)
+        }
+        let grabEngine = SelectionGrabEngine(
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibility: stubAX,
+            keyPoster: StubKeyEventPoster()
+        )
+        let recordingRunner = RecordingScriptRunner()
+
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            scriptRunner: recordingRunner,
+            browserIntegration: slowBrowser,
+            cursorDetector: stubCursor,
+            selectionGrabber: grabEngine,
+            bundledExtensionsDirectory: bundledExtsDir
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+        defer {
+            coordinator.popupController.dismiss()
+            Task { await coordinator.stop() }
+        }
+
+        // 1. Trigger in Safari: cursor was .iBeam on mouseUp, then turned to .resize during browser AppleScript query.
+        // Because captureEnvironmentContext captures cursor synchronously BEFORE awaiting queryActiveTab,
+        // the trigger MUST succeed and present NextAI Translator.
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .multiClick,
+            location: ScreenPoint(x: 296, y: 330),
+            clickCount: 2,
+            bundleIdentifier: "com.apple.Safari"
+        ))
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "epiphany")
+        XCTAssertEqual(coordinator.lastSelectionContext?.environment.cursorCategory, .iBeam)
+        XCTAssertTrue(coordinator.popupController.isVisible)
+
+        let panelFrame = try XCTUnwrap(coordinator.popupController.panelFrame)
+
+        // 2. Simulate holding or slightly dragging while clicking a button inside BobClip's visible
+        // non-activating popup panel (frontmostApplication is still Safari). This must NOT re-grab
+        // or overwrite lastSelectionContext.
+        stubCursor.setCategory(.iBeam)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "spurious-regrab",
+            axRole: "AXStaticText",
+            capabilities: AccessibilityCapabilities(canCopy: true)
+        ))
+        let insidePopupPoint = ScreenPoint(x: Double(panelFrame.midX), y: Double(panelFrame.midY))
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .hold,
+            location: insidePopupPoint,
+            bundleIdentifier: "com.apple.Safari"
+        ))
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .drag,
+            location: insidePopupPoint,
+            bundleIdentifier: "com.apple.Safari"
+        ))
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "epiphany")
+        XCTAssertTrue(coordinator.popupController.isVisible)
+    }
+
+    func testEventMonitorRestartsWhenAccessibilityPermissionTransitionsToTrusted() async throws {
+        let suite = "com.bobclip.integration.axrestart.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+
+        let countingBackend = CountingInputEventBackend()
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { countingBackend }
+        )
+
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+        let settingsVM = SettingsViewModel(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence
+        )
+        settingsVM.isAccessibilityTrusted = false
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: eventMonitor,
+            settingsViewModel: settingsVM,
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+        XCTAssertEqual(countingBackend.startCount, 1)
+        XCTAssertEqual(countingBackend.stopCount, 0)
+
+        // Transitioning Accessibility trust from false -> true must restart EventMonitorService
+        // so it can upgrade from NSEvent fallback to CGEventTap without relaunching BobClip.
+        settingsVM.isAccessibilityTrusted = true
+        let deadline = Date(timeIntervalSinceNow: 2.0)
+        while countingBackend.startCount < 2 && Date() < deadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+
+        XCTAssertEqual(countingBackend.stopCount, 1)
+        XCTAssertEqual(countingBackend.startCount, 2)
+    }
+
+    func testNextAITranslatorWordSelectionInChromiumAndElectronAppsWithEnhancedAX() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundledExtsDir = repoRoot.appendingPathComponent("Resources/Extensions", isDirectory: true)
+
+        let suite = "com.bobclip.integration.nextai.chromium_electron.\(UUID().uuidString)"
+        let stubCursor = StubCursorDetector(category: .arrow)
+        let chromiumElectronInspector = ChromiumElectronAXSimulator()
+        let grabEngine = SelectionGrabEngine(
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibility: chromiumElectronInspector,
+            keyPoster: StubKeyEventPoster()
+        )
+        let recordingRunner = RecordingScriptRunner()
+
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            scriptRunner: recordingRunner,
+            browserIntegration: StubBrowserIntegration(),
+            cursorDetector: stubCursor,
+            selectionGrabber: grabEngine,
+            bundledExtensionsDirectory: bundledExtsDir
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+        defer {
+            coordinator.popupController.dismiss()
+            Task { await coordinator.stop() }
+        }
+
+        // Verify Chromium (Chrome) and Electron (VS Code, Cursor, Slack) word selection end-to-end:
+        // initial AXSelectedText is nil -> activation enables AXManualAccessibility or AXEnhancedUserInterface ->
+        // NextAI Translator appears in popup and receives exact selection text in environment.
+        let scenarios: [(bundleID: String, cursor: CursorCategory, word: String, supportsManual: Bool, expectedAttr: String)] = [
+            ("com.google.Chrome", .pointingHand, "serendipity", false, "AXEnhancedUserInterface"),
+            ("com.microsoft.VSCode", .arrow, "refactor", true, "AXManualAccessibility"),
+            ("com.todesktop.230313mzl4w4u92", .arrow, "autocomplete", true, "AXManualAccessibility"),
+            ("com.tinyspeck.slackmacgap", .pointingHand, "划词翻译", true, "AXManualAccessibility")
+        ]
+
+        for scenario in scenarios {
+            stubCursor.setCategory(scenario.cursor)
+            chromiumElectronInspector.configure(
+                wordAfterActivation: scenario.word,
+                supportsManualAccessibility: scenario.supportsManual
+            )
+
+            await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+                kind: .multiClick,
+                location: ScreenPoint(x: 320, y: 400),
+                clickCount: 2,
+                bundleIdentifier: scenario.bundleID
+            ))
+
+            let grabbed = try XCTUnwrap(
+                coordinator.lastSelectionContext,
+                "Expected word selection capture for \(scenario.bundleID)"
+            )
+            XCTAssertEqual(grabbed.text, scenario.word, scenario.bundleID)
+            XCTAssertEqual(grabbed.grabStrategy, .accessibility, scenario.bundleID)
+            XCTAssertEqual(chromiumElectronInspector.lastActivatedAttribute, scenario.expectedAttr, scenario.bundleID)
+
+            let descriptors = await coordinator.buildPopupDescriptors(for: grabbed)
+            let nextAIDesc = try XCTUnwrap(
+                descriptors.first(where: { $0.title == "NextAI Translator" }),
+                "NextAI Translator missing in popup for \(scenario.bundleID)"
+            )
+            let exec = try await coordinator.executeDescriptor(id: nextAIDesc.id, context: grabbed)
+            XCTAssertEqual(exec?.succeeded, true, scenario.bundleID)
+            XCTAssertEqual(recordingRunner.shellCalls.last?.environment["POPCLIP_TEXT"], scenario.word, scenario.bundleID)
+        }
+    }
+
+    func testChromeWordSelectionDoesNotBlockOnHangingBrowserAppleScriptAndRespectsWebsiteRules() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundledExtsDir = repoRoot.appendingPathComponent("Resources/Extensions", isDirectory: true)
+
+        // 1. Without website rules, a hanging Chrome AppleScript query (simulating unapproved Automation)
+        // must NOT block showing the popup bar for a selected word.
+        do {
+            let suite = "com.bobclip.integration.chrome.hangingas.\(UUID().uuidString)"
+            let stubCursor = StubCursorDetector(category: .pointingHand)
+            let stubAX = StubAccessibilityInspector()
+            stubAX.setProbeResult(AccessibilityProbeResult(
+                selectedText: "ubiquitous",
+                selectionBounds: ScreenRect(x: 300, y: 420, width: 80, height: 20),
+                axRole: "AXWebArea",
+                capabilities: AccessibilityCapabilities(canCopy: true)
+            ))
+            let grabEngine = SelectionGrabEngine(
+                pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+                accessibility: stubAX,
+                keyPoster: StubKeyEventPoster()
+            )
+            let hangingBrowser = ConfigurableDelayBrowserIntegration(
+                delaySeconds: 3.0,
+                urlString: "https://example.com/hanging"
+            )
+
+            let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+                suiteName: suite,
+                scriptRunner: RecordingScriptRunner(),
+                browserIntegration: hangingBrowser,
+                cursorDetector: stubCursor,
+                selectionGrabber: grabEngine,
+                bundledExtensionsDirectory: bundledExtsDir
+            )
+            defer { userDefaults.removePersistentDomain(forName: suite) }
+
+            await coordinator.start()
+            defer {
+                coordinator.popupController.dismiss()
+                Task { await coordinator.stop() }
+            }
+
+            let start = CFAbsoluteTimeGetCurrent()
+            await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+                kind: .multiClick,
+                location: ScreenPoint(x: 340, y: 430),
+                clickCount: 2,
+                bundleIdentifier: "com.google.Chrome"
+            ))
+            let elapsed = CFAbsoluteTimeGetCurrent() - start
+
+            XCTAssertLessThan(elapsed, 1.2, "Chrome selection must not stall for the full 3s hanging AppleScript")
+            XCTAssertEqual(coordinator.lastSelectionContext?.text, "ubiquitous")
+            XCTAssertTrue(coordinator.popupController.isVisible)
+        }
+
+        // 2. When an enabled WebsiteRule excludes the active Chrome URL, BobClip MUST still await
+        // browser URL detection and suppress the popup bar.
+        do {
+            let suite = "com.bobclip.integration.chrome.websiterule.\(UUID().uuidString)"
+            let stubCursor = StubCursorDetector(category: .iBeam)
+            let stubAX = StubAccessibilityInspector()
+            stubAX.setProbeResult(AccessibilityProbeResult(
+                selectedText: "secretword",
+                selectionBounds: ScreenRect(x: 300, y: 420, width: 80, height: 20),
+                axRole: "AXWebArea",
+                capabilities: AccessibilityCapabilities(canCopy: true)
+            ))
+            let grabEngine = SelectionGrabEngine(
+                pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+                accessibility: stubAX,
+                keyPoster: StubKeyEventPoster()
+            )
+            let fastBlockedBrowser = ConfigurableDelayBrowserIntegration(
+                delaySeconds: 0.02,
+                urlString: "https://app.blocked.example.com/doc"
+            )
+
+            let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+                suiteName: suite,
+                scriptRunner: RecordingScriptRunner(),
+                browserIntegration: fastBlockedBrowser,
+                cursorDetector: stubCursor,
+                selectionGrabber: grabEngine,
+                bundledExtensionsDirectory: bundledExtsDir
+            )
+            defer { userDefaults.removePersistentDomain(forName: suite) }
+
+            try await coordinator.persistenceStore.saveWebsiteRules([
+                WebsiteRule(pattern: "*.blocked.example.com", mode: .exclude, isEnabled: true)
+            ])
+
+            await coordinator.start()
+            defer {
+                coordinator.popupController.dismiss()
+                Task { await coordinator.stop() }
+            }
+
+            await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+                kind: .multiClick,
+                location: ScreenPoint(x: 340, y: 430),
+                clickCount: 2,
+                bundleIdentifier: "com.google.Chrome"
+            ))
+
+            XCTAssertNil(coordinator.lastSelectionContext)
+            XCTAssertFalse(coordinator.popupController.isVisible)
+        }
+    }
+
+    func testNewerChromeSelectionCancelsStaleInFlightGrabAndPopupShiftClickSuppressed() async throws {
+        let suite = "com.bobclip.integration.chrome.cancel.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+        defaultsStore.enableBrowserURLDetection = false
+
+        let grabber = CancellableScriptedGrabber()
+        let stubCursor = StubCursorDetector(category: .iBeam)
+        let stubBackend = CountingInputEventBackend()
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { stubBackend }
+        )
+
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+        let settingsVM = SettingsViewModel(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence
+        )
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            cursorDetector: stubCursor,
+            selectionGrabber: grabber,
+            eventMonitor: eventMonitor,
+            settingsViewModel: settingsVM,
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+
+        await coordinator.start()
+        defer {
+            coordinator.popupController.dismiss()
+            Task { await coordinator.stop() }
+        }
+
+        // First trigger stalls for 2.0s; 30ms later a fresh Chrome word double-click arrives and
+        // MUST cancel the stale grab and immediately display the newer word.
+        let start = CFAbsoluteTimeGetCurrent()
+        eventMonitor.injectSyntheticTrigger(
+            kind: .hold,
+            location: ScreenPoint(x: 200, y: 200),
+            bundleIdentifier: "com.google.Chrome"
+        )
+        try await Task.sleep(nanoseconds: 30_000_000)
+        eventMonitor.injectSyntheticTrigger(
+            kind: .multiClick,
+            location: ScreenPoint(x: 340, y: 420),
+            bundleIdentifier: "com.google.Chrome"
+        )
+
+        let deadline = Date(timeIntervalSinceNow: 1.5)
+        while (coordinator.lastSelectionContext?.text != "fresh-word" || !coordinator.popupController.isVisible) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "fresh-word")
+        XCTAssertTrue(coordinator.popupController.isVisible)
+        XCTAssertLessThan(elapsed, 1.0, "Fresh Chrome word selection must cancel stale in-flight grab rather than waiting 2s")
+        XCTAssertTrue(grabber.firstGrabWasCancelled, "Stale first grab's CancellationToken must be cancelled")
+
+        // Shift-clicking or double-clicking a button inside the visible popup panel must NOT re-grab.
+        let panelFrame = try XCTUnwrap(coordinator.popupController.panelFrame)
+        let insidePopup = ScreenPoint(x: Double(panelFrame.midX), y: Double(panelFrame.midY))
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .shiftClick,
+            location: insidePopup,
+            modifiers: [.shift],
+            bundleIdentifier: "com.google.Chrome"
+        ))
+        await coordinator.handleTriggerEvent(SelectionTriggerEvent(
+            kind: .multiClick,
+            location: insidePopup,
+            clickCount: 2,
+            bundleIdentifier: "com.google.Chrome"
+        ))
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "fresh-word")
+    }
+
+    func testBidirectionalAccessibilityTrustRecoveryAndDegradedCaptureUpgrade() async throws {
+        let suite = "com.bobclip.integration.axbidirectional.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+
+        let trustBox = TrustFlagBox(true)
+        let backend = ModeSwitchableCountingBackend(modesOnStart: [.nsEventMonitor, .cgEventTap, .nsEventMonitor, .cgEventTap])
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { backend }
+        )
+
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+        let settingsVM = SettingsViewModel(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence
+        )
+        settingsVM.isAccessibilityTrusted = true
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: eventMonitor,
+            settingsViewModel: settingsVM,
+            accessibilityTrustProvider: { trustBox.get() },
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+
+        XCTAssertEqual(backend.startCount, 1)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+
+        // Case 1: Already trusted (isAccessibilityTrusted == true) but capture mode is degraded (.nsEventMonitor).
+        // `reconcileAccessibilityTrust()` MUST upgrade to `.cgEventTap` instead of spinning forever.
+        coordinator.reconcileAccessibilityTrust()
+        let upgradeDeadline = Date(timeIntervalSinceNow: 2.0)
+        while backend.startCount < 2 && Date() < upgradeDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertEqual(backend.startCount, 2)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
+
+        // Case 2: User toggles Accessibility OFF then back ON (`true -> false -> true`).
+        // Bidirectional sync must set isAccessibilityTrusted=false, downgrade event monitor immediately,
+        // and then restart/upgrade on re-grant.
+        trustBox.set(false)
+        coordinator.reconcileAccessibilityTrust()
+        let revokeDeadline = Date(timeIntervalSinceNow: 2.0)
+        while (backend.startCount < 3 || eventMonitor.activeCaptureMode != .nsEventMonitor) && Date() < revokeDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertFalse(settingsVM.isAccessibilityTrusted)
+        XCTAssertEqual(backend.startCount, 3)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+
+        trustBox.set(true)
+        coordinator.reconcileAccessibilityTrust()
+        let regrantDeadline = Date(timeIntervalSinceNow: 2.0)
+        while (backend.startCount < 4 || eventMonitor.activeCaptureMode != .cgEventTap) && Date() < regrantDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertTrue(settingsVM.isAccessibilityTrusted)
+        XCTAssertEqual(backend.startCount, 4)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
+    }
+
+    func testAccessibilityGrantRetriesUntilWindowServerAllowsCGEventTapAndRefreshTriggersReconcile() async throws {
+        // Scenario 1: Grant transitions false -> true while WindowServer TCC propagation lags
+        // across the first 2 restart attempts before allowing `.cgEventTap`.
+        let suite = "com.bobclip.integration.axretry.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+
+        let trustBox = TrustFlagBox(false)
+        let backend = ModeSwitchableCountingBackend(modesOnStart: [
+            .nsEventMonitor, // initial launch (untrusted)
+            .nsEventMonitor, // retry attempt 1 (WindowServer still propagating TCC)
+            .nsEventMonitor, // retry attempt 2 (WindowServer still propagating TCC)
+            .cgEventTap      // retry attempt 3 (WindowServer propagated -> upgraded without restart)
+        ])
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { backend }
+        )
+
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+        let settingsVM = SettingsViewModel(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence
+        )
+        settingsVM.isAccessibilityTrusted = false
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: eventMonitor,
+            settingsViewModel: settingsVM,
+            accessibilityTrustProvider: { trustBox.get() },
+            accessibilityUpgradeRetryDelaysNanoseconds: [10_000_000, 10_000_000, 10_000_000],
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+
+        XCTAssertEqual(backend.startCount, 1)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+
+        // User enables Accessibility in System Settings; no BobClip restart required.
+        trustBox.set(true)
+        coordinator.reconcileAccessibilityTrust()
+
+        let retryDeadline = Date(timeIntervalSinceNow: 2.0)
+        while (backend.startCount < 4 || eventMonitor.activeCaptureMode != .cgEventTap) && Date() < retryDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertEqual(backend.startCount, 4)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
+        XCTAssertTrue(settingsVM.isAccessibilityTrusted)
+
+        // Scenario 2: Clicking "Refresh" when already marked trusted but degraded (.nsEventMonitor)
+        // triggers `onRefreshAccessibility` -> immediate upgrade to `.cgEventTap`.
+        let suite2 = "com.bobclip.integration.axrefresh.\(UUID().uuidString)"
+        let ud2 = try XCTUnwrap(UserDefaults(suiteName: suite2))
+        defer { ud2.removePersistentDomain(forName: suite2) }
+        let ds2 = DefaultsStore(defaults: ud2)
+        ds2.useOutOfProcessEventMonitor = false
+        let backend2 = ModeSwitchableCountingBackend(modesOnStart: [.nsEventMonitor, .cgEventTap])
+        let em2 = EventMonitorService(defaultsStore: ds2, inProcessBackendFactory: { backend2 })
+        let stack2 = try CoreDataStack(mode: .inMemory, defaults: ds2)
+        let persistence2 = CoreDataPersistenceStore(stack: stack2)
+        let vm2 = SettingsViewModel(defaultsStore: ds2, userDefaults: ud2, persistenceStore: persistence2)
+        vm2.isAccessibilityTrusted = true
+        let coordinator2 = try AppCoordinator(
+            defaultsStore: ds2,
+            userDefaults: ud2,
+            persistenceStore: persistence2,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: em2,
+            settingsViewModel: vm2,
+            accessibilityTrustProvider: { true },
+            accessibilityUpgradeRetryDelaysNanoseconds: [10_000_000],
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+        await coordinator2.start()
+        defer { Task { await coordinator2.stop() } }
+
+        XCTAssertEqual(backend2.startCount, 1)
+        XCTAssertEqual(em2.activeCaptureMode, .nsEventMonitor)
+        vm2.onRefreshAccessibility?()
+
+        let refreshDeadline = Date(timeIntervalSinceNow: 2.0)
+        while backend2.startCount < 2 && Date() < refreshDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertEqual(backend2.startCount, 2)
+        XCTAssertEqual(em2.activeCaptureMode, .cgEventTap)
+    }
+
+    func testStatusItemCustomMenuBarIconTemplateAndEnabledDisabledParity() throws {
+        let enabledImage = StatusItemController.makeMenuBarIcon(enabled: true)
+        let disabledImage = StatusItemController.makeMenuBarIcon(enabled: false)
+
+        XCTAssertEqual(enabledImage.size, NSSize(width: 18, height: 18))
+        XCTAssertEqual(disabledImage.size, NSSize(width: 18, height: 18))
+        XCTAssertTrue(enabledImage.isTemplate)
+        XCTAssertTrue(disabledImage.isTemplate)
+        XCTAssertEqual(enabledImage.accessibilityDescription, "BobClip")
+
+        func rasterize(_ image: NSImage) throws -> (upperAlphaCount: Int, lowerAlphaCount: Int, bytes: [UInt8]) {
+            let width = 36
+            let height = 36
+            let rep = try XCTUnwrap(
+                NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: width,
+                    pixelsHigh: height,
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: width * 4,
+                    bitsPerPixel: 32
+                )
+            )
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            let ctx = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+            NSGraphicsContext.current = ctx
+            image.draw(
+                in: NSRect(x: 0, y: 0, width: width, height: height),
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1.0
+            )
+            let dataPtr = try XCTUnwrap(rep.bitmapData)
+            let buffer = Array(UnsafeBufferPointer(start: dataPtr, count: width * height * 4))
+
+            var upper = 0
+            var lower = 0
+            for y in 0..<height {
+                for x in 0..<width {
+                    let alpha = buffer[(y * width + x) * 4 + 3]
+                    if alpha > 20 {
+                        // NSBitmapImageRep row 0 is top of image (bubble region); rows >= 22 are bottom selection + I-beam region.
+                        if y < 20 {
+                            upper += 1
+                        } else if y >= 22 {
+                            lower += 1
+                        }
+                    }
+                }
+            }
+            return (upper, lower, buffer)
+        }
+
+        let enabledRaster = try rasterize(enabledImage)
+        let disabledRaster = try rasterize(disabledImage)
+
+        XCTAssertGreaterThan(enabledRaster.upperAlphaCount, 120)
+        XCTAssertGreaterThan(enabledRaster.lowerAlphaCount, 40)
+        XCTAssertGreaterThan(disabledRaster.upperAlphaCount, 40)
+        XCTAssertGreaterThan(disabledRaster.lowerAlphaCount, 40)
+        XCTAssertNotEqual(enabledRaster.bytes, disabledRaster.bytes)
+    }
+
+    func testLaunchDirectlyOpensSystemSettingsWhenUnauthorizedAndSkipsAlert() async throws {
+        let suite = "com.bobclip.integration.axlaunch.\(UUID().uuidString)"
+        let sharedDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { sharedDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: sharedDefaults)
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+
+        let trustBox = TrustFlagBox(false)
+        let counter = AccessibilityPromptCounters()
+
+        // 1. First unauthorized cold launch -> skips native macOS alert and opens System Settings directly.
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: sharedDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibilityTrustProvider: { trustBox.get() },
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: false,
+            checkAccessibilityOnLaunch: true,
+            accessibilitySettingsOpener: { counter.incrementOpenSettings() }
+        )
+
+        await coordinator.start()
+        XCTAssertEqual(counter.openSettingsCount, 1)
+        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+
+        // Calling start() again or reconciling while still unauthorized must not re-open System Settings.
+        await coordinator.start()
+        coordinator.reconcileAccessibilityTrust()
+        XCTAssertEqual(counter.openSettingsCount, 1)
+
+        // 2. Reopening while already running shows BobClip Settings instead of System Settings.
+        let delegate = BobClipAppDelegate()
+        delegate.handleReopen(using: coordinator)
+        XCTAssertEqual(coordinator.settingsWindowController.window?.isVisible, true)
+        XCTAssertEqual(counter.openSettingsCount, 1)
+        coordinator.settingsWindowController.close()
+        await coordinator.stop()
+
+        // 3. Subsequent unauthorized cold launch -> opens System Settings directly again.
+        let secondCoordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: sharedDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibilityTrustProvider: { trustBox.get() },
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: false,
+            checkAccessibilityOnLaunch: true,
+            accessibilitySettingsOpener: { counter.incrementOpenSettings() }
+        )
+        await secondCoordinator.start()
+        XCTAssertEqual(counter.openSettingsCount, 2)
+        XCTAssertFalse(secondCoordinator.settingsViewModel.isAccessibilityTrusted)
+        await secondCoordinator.stop()
+
+        // 4. Authorized cold launch -> does NOT open System Settings.
+        let suite2 = "com.bobclip.integration.axlaunch.trusted.\(UUID().uuidString)"
+        let sharedDefaults2 = try XCTUnwrap(UserDefaults(suiteName: suite2))
+        defer { sharedDefaults2.removePersistentDomain(forName: suite2) }
+        let defaultsStore2 = DefaultsStore(defaults: sharedDefaults2)
+        let stack2 = try CoreDataStack(mode: .inMemory, defaults: defaultsStore2)
+        let persistence2 = CoreDataPersistenceStore(stack: stack2)
+        let counter2 = AccessibilityPromptCounters()
+
+        let thirdCoordinator = try AppCoordinator(
+            defaultsStore: defaultsStore2,
+            userDefaults: sharedDefaults2,
+            persistenceStore: persistence2,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibilityTrustProvider: { true },
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: false,
+            checkAccessibilityOnLaunch: true,
+            accessibilitySettingsOpener: { counter2.incrementOpenSettings() }
+        )
+        await thirdCoordinator.start()
+        XCTAssertEqual(counter2.openSettingsCount, 0)
+        XCTAssertTrue(thirdCoordinator.settingsViewModel.isAccessibilityTrusted)
+        await thirdCoordinator.stop()
+    }
+
+    func testAccessibilityDistributedNotificationDelayedTCCCommitAndAppActivationRefresh() async throws {
+        // Scenario 1: `com.apple.accessibility.api` fires BEFORE macOS finishes committing TCC.db
+        // (`t=0` still returns false, then flips to true before the follow-up check).
+        // The follow-up check must immediately update SettingsViewModel and upgrade to `.cgEventTap`
+        // without waiting for the 1.5s polling loop.
+        let suite = "com.bobclip.integration.axdelayed.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+
+        let trustBox = TrustFlagBox(false)
+        let backend = ModeSwitchableCountingBackend(modesOnStart: [.nsEventMonitor, .cgEventTap])
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { backend }
+        )
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: eventMonitor,
+            accessibilityTrustProvider: { trustBox.get() },
+            accessibilityUpgradeRetryDelaysNanoseconds: [10_000_000],
+            accessibilityNotificationFollowUpDelaysNanoseconds: [40_000_000, 80_000_000],
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+
+        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+
+        // Trigger system Accessibility notification while trustBox is still false (simulating TCC commit lag).
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        coordinator.handleAccessibilitySystemNotification()
+        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        try await Task.sleep(nanoseconds: 15_000_000)
+        trustBox.set(true)
+
+        let delayedDeadline = Date(timeIntervalSinceNow: 1.0)
+        while (!coordinator.settingsViewModel.isAccessibilityTrusted || eventMonitor.activeCaptureMode != .cgEventTap)
+            && Date() < delayedDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - startedAt
+        XCTAssertTrue(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
+        XCTAssertLessThan(elapsed, 0.9, "Delayed follow-up should reconcile well before the 1.5s poll loop")
+
+        // Scenario 2: Returning to BobClip from System Settings (`NSApplication.didBecomeActiveNotification`)
+        // reconciles Accessibility trust immediately even when event monitor is not running.
+        let suite2 = "com.bobclip.integration.axactive.\(UUID().uuidString)"
+        let ud2 = try XCTUnwrap(UserDefaults(suiteName: suite2))
+        defer { ud2.removePersistentDomain(forName: suite2) }
+        let ds2 = DefaultsStore(defaults: ud2)
+        let stack2 = try CoreDataStack(mode: .inMemory, defaults: ds2)
+        let persistence2 = CoreDataPersistenceStore(stack: stack2)
+        let trustBox2 = TrustFlagBox(false)
+
+        let coordinator2 = try AppCoordinator(
+            defaultsStore: ds2,
+            userDefaults: ud2,
+            persistenceStore: persistence2,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibilityTrustProvider: { trustBox2.get() },
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: false,
+            checkAccessibilityOnLaunch: false
+        )
+        await coordinator2.start()
+        XCTAssertFalse(coordinator2.settingsViewModel.isAccessibilityTrusted)
+
+        trustBox2.set(true)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        let activeDeadline = Date(timeIntervalSinceNow: 1.0)
+        while !coordinator2.settingsViewModel.isAccessibilityTrusted && Date() < activeDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(coordinator2.settingsViewModel.isAccessibilityTrusted)
+
+        // Stopping cleans up observers so subsequent activation does not mutate stopped coordinator.
+        await coordinator2.stop()
+        trustBox2.set(false)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(coordinator2.settingsViewModel.isAccessibilityTrusted)
+    }
+
+    func testRefreshAccessibilityStatusFalseToTrueUpgradesEventMonitorOnlyOnce() async throws {
+        let suite = "com.bobclip.integration.axrefreshonce.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+
+        let trustBox = TrustFlagBox(false)
+        let backend = ModeSwitchableCountingBackend(modesOnStart: [.nsEventMonitor, .cgEventTap, .cgEventTap])
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { backend }
+        )
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: eventMonitor,
+            accessibilityTrustProvider: { trustBox.get() },
+            accessibilityUpgradeRetryDelaysNanoseconds: [10_000_000],
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+
+        XCTAssertEqual(backend.startCount, 1)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+
+        // Transition false -> true via SettingsViewModel.refreshAccessibilityStatus()
+        // (same path as clicking Refresh or returning to Settings window).
+        trustBox.set(true)
+        coordinator.settingsViewModel.refreshAccessibilityStatus()
+
+        let deadline = Date(timeIntervalSinceNow: 1.0)
+        while eventMonitor.activeCaptureMode != .cgEventTap && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        // Wait briefly to confirm no duplicate restart task fires after upgrade completes.
+        try await Task.sleep(nanoseconds: 150_000_000)
+
+        XCTAssertTrue(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
+        XCTAssertEqual(backend.startCount, 2, "Should restart event monitor exactly once on false->true refresh")
+    }
+
+    func testRevokingAccessibilityWhileSettingsOpenCancelsUpgradeDismissesPopupAndDowngradesMonitor() async throws {
+        // Scenario 1: Settings open, popup visible, .cgEventTap active -> revoking permission
+        // via handleAccessibilitySystemNotification() immediately dismisses popup and downgrades monitor.
+        let suite = "com.bobclip.integration.axrevoke.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+
+        let trustBox = TrustFlagBox(true)
+        let backend = ModeSwitchableCountingBackend(modesOnStart: [
+            .cgEventTap,     // initial trusted start
+            .nsEventMonitor  // downgraded unprivileged fallback after revocation
+        ])
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { backend }
+        )
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: eventMonitor,
+            accessibilityTrustProvider: { trustBox.get() },
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+        await coordinator.start()
+        defer {
+            coordinator.settingsWindowController.close()
+            coordinator.popupController.dismiss()
+            Task { await coordinator.stop() }
+        }
+
+        coordinator.showSettings(pane: "General")
+        await coordinator.triggerAppear(overrideText: "revoke test")
+        XCTAssertEqual(coordinator.settingsWindowController.window?.isVisible, true)
+        XCTAssertTrue(coordinator.popupController.isVisible)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
+
+        trustBox.set(false)
+        coordinator.handleAccessibilitySystemNotification()
+
+        let downgradeDeadline = Date(timeIntervalSinceNow: 1.5)
+        while (eventMonitor.activeCaptureMode != .nsEventMonitor || coordinator.settingsViewModel.isAccessibilityTrusted)
+            && Date() < downgradeDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(coordinator.popupController.isVisible)
+        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+        XCTAssertEqual(backend.startCount, 2)
+
+        // Scenario 2: Revoking mid-upgrade (while restartEventMonitorForAccessibilityUpgrade is waiting
+        // between retry attempts) cancels the in-flight upgrade and leaves monitor downgraded in .nsEventMonitor.
+        let suite2 = "com.bobclip.integration.axrevokemid.\(UUID().uuidString)"
+        let ud2 = try XCTUnwrap(UserDefaults(suiteName: suite2))
+        defer { ud2.removePersistentDomain(forName: suite2) }
+        let ds2 = DefaultsStore(defaults: ud2)
+        ds2.useOutOfProcessEventMonitor = false
+
+        let trustBox2 = TrustFlagBox(false)
+        let backend2 = ModeSwitchableCountingBackend { startIndex in
+            // Only grant cgEventTap if still trusted on attempt 2+ (`startIndex >= 2`).
+            if trustBox2.get() && startIndex >= 2 {
+                return .cgEventTap
+            }
+            return .nsEventMonitor
+        }
+        let em2 = EventMonitorService(defaultsStore: ds2, inProcessBackendFactory: { backend2 })
+        let stack2 = try CoreDataStack(mode: .inMemory, defaults: ds2)
+        let persistence2 = CoreDataPersistenceStore(stack: stack2)
+
+        let coordinator2 = try AppCoordinator(
+            defaultsStore: ds2,
+            userDefaults: ud2,
+            persistenceStore: persistence2,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: em2,
+            accessibilityTrustProvider: { trustBox2.get() },
+            accessibilityUpgradeRetryDelaysNanoseconds: [200_000_000, 200_000_000],
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+        await coordinator2.start()
+        defer { Task { await coordinator2.stop() } }
+
+        trustBox2.set(true)
+        coordinator2.reconcileAccessibilityTrust()
+        // Wait for attempt 1 inside the upgrade loop, then revoke while retry 2 is sleeping.
+        let attemptDeadline = Date(timeIntervalSinceNow: 1.0)
+        while backend2.startCount < 2 && Date() < attemptDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(backend2.startCount, 2)
+
+        trustBox2.set(false)
+        coordinator2.reconcileAccessibilityTrust()
+        let finishDeadline = Date(timeIntervalSinceNow: 1.0)
+        while backend2.startCount < 3 && Date() < finishDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        try await Task.sleep(nanoseconds: 250_000_000)
+
+        XCTAssertFalse(coordinator2.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertEqual(em2.activeCaptureMode, .nsEventMonitor)
+        XCTAssertEqual(backend2.startCount, 3, "Revoking mid-upgrade must cancel retry 2 and perform exactly one downgrade restart")
+    }
+
+    func testNonBlockingNSEventPrivilegedUpgradeAndRevocationCleansUpPopupGlobalKeyboardMonitors() async throws {
+        let suite = "com.bobclip.integration.nseventrevoke.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+
+        let trustBox = TrustFlagBox(false)
+        let backend = InProcessEventMonitorBackend(
+            accessibilityTrustProvider: { trustBox.get() },
+            cgTapInstaller: { _ in
+                XCTFail("Pure async NSEvent monitor must be preferred without installing CGEventTap")
+                return false
+            },
+            nsMonitorInstaller: { _ in true }
+        )
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { backend }
+        )
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+
+        let iconRenderer = IconRenderer(userDefaults: userDefaults)
+        let popupController = PopupPanelController(
+            iconRenderer: iconRenderer,
+            accessibilityTrustProvider: { trustBox.get() }
+        )
+        popupController.privilegedMonitorInstallerOverride = {
+            // Use genuine local NSEvent monitor tokens so `NSEvent.removeMonitor` tears them down
+            // cleanly without requiring OS TCC permission in headless `xctest`.
+            let flags = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { $0 }
+            let key = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { $0 }
+            return (flags, key)
+        }
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            eventMonitor: eventMonitor,
+            popupController: popupController,
+            accessibilityTrustProvider: { trustBox.get() },
+            accessibilityUpgradeRetryDelaysNanoseconds: [20_000_000],
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+        await coordinator.start()
+        defer {
+            coordinator.settingsWindowController.close()
+            popupController.dismiss()
+            Task { await coordinator.stop() }
+        }
+
+        // 1. Starts unprivileged in pure NSEvent mode.
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+        XCTAssertFalse(eventMonitor.hasPrivilegedEventAccess)
+        XCTAssertFalse(popupController.hasPrivilegedGlobalKeyMonitor)
+
+        // 2. Grant permission -> upgrades to privileged NSEvent (`hasPrivilegedEventAccess == true`)
+        // without looping or falling back to CGEventTap, and PopupPanelController installs global key monitors.
+        trustBox.set(true)
+        coordinator.reconcileAccessibilityTrust()
+        let grantDeadline = Date(timeIntervalSinceNow: 1.5)
+        while !eventMonitor.hasPrivilegedEventAccess && Date() < grantDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+        XCTAssertTrue(eventMonitor.hasPrivilegedEventAccess)
+
+        coordinator.showSettings(pane: "General")
+        await coordinator.triggerAppear(overrideText: "nsevent revoke")
+        XCTAssertTrue(popupController.isVisible)
+        XCTAssertTrue(popupController.hasPrivilegedGlobalKeyMonitor)
+
+        // 3. Revoke permission while Settings & popup are open -> immediately tears down
+        // PopupPanelController's global key/flags monitors, dismisses popup, and downgrades EventMonitorService.
+        trustBox.set(false)
+        coordinator.reconcileAccessibilityTrust()
+
+        XCTAssertFalse(popupController.hasPrivilegedGlobalKeyMonitor)
+        XCTAssertFalse(popupController.isVisible)
+
+        let revokeDeadline = Date(timeIntervalSinceNow: 1.5)
+        while (eventMonitor.activeCaptureMode != .nsEventMonitor || eventMonitor.hasPrivilegedEventAccess)
+            && Date() < revokeDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
+        XCTAssertFalse(eventMonitor.hasPrivilegedEventAccess)
+    }
+}
+
+private final class AccessibilityPromptCounters: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opens = 0
+
+    var openSettingsCount: Int { lock.withLock { opens } }
+
+    func incrementOpenSettings() {
+        lock.withLock { opens += 1 }
+    }
+}
+
+private final class TrustFlagBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool
+
+    init(_ value: Bool) { self.value = value }
+    func get() -> Bool { lock.withLock { value } }
+    func set(_ newValue: Bool) { lock.withLock { value = newValue } }
+}
+
+private final class ModeSwitchableCountingBackend: InputEventBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private let modeProvider: @Sendable (Int) -> EventMonitorCaptureMode
+    private var starts = 0
+    private var stops = 0
+    private var currentMode: EventMonitorCaptureMode = .unavailable
+
+    init(modesOnStart: [EventMonitorCaptureMode]) {
+        self.modeProvider = { startIndex in
+            guard !modesOnStart.isEmpty else { return .cgEventTap }
+            return modesOnStart[min(startIndex, modesOnStart.count - 1)]
+        }
+    }
+
+    init(modeProvider: @escaping @Sendable (Int) -> EventMonitorCaptureMode) {
+        self.modeProvider = modeProvider
+    }
+
+    var startCount: Int { lock.withLock { starts } }
+    var stopCount: Int { lock.withLock { stops } }
+    var activeCaptureMode: EventMonitorCaptureMode { lock.withLock { currentMode } }
+
+    func start(
+        onRawEvent: @escaping @Sendable (RawInputEvent) -> Void,
+        onDirectTrigger: @escaping @Sendable (SelectionTriggerEvent) -> Void
+    ) async throws {
+        _ = onRawEvent
+        _ = onDirectTrigger
+        let provider = modeProvider
+        lock.withLock {
+            currentMode = provider(starts)
+            starts += 1
+        }
+    }
+
+    func stop() async {
+        lock.withLock {
+            stops += 1
+            currentMode = .unavailable
+        }
+    }
+}
+
+private final class CancellableScriptedGrabber: SelectionGrabbing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var callIndex = 0
+    private var cancelledFirst = false
+
+    var firstGrabWasCancelled: Bool { lock.withLock { cancelledFirst } }
+
+    func grabSelection(
+        trigger: TriggerKind,
+        preferredStrategies: [GrabStrategy],
+        environment: EnvironmentContext,
+        cancellation: CancellationToken
+    ) async throws -> SelectionContext? {
+        _ = preferredStrategies
+        let idx = lock.withLock { () -> Int in
+            let current = callIndex
+            callIndex += 1
+            return current
+        }
+
+        if idx == 0 {
+            let deadline = Date(timeIntervalSinceNow: 2.0)
+            while Date() < deadline {
+                if cancellation.isCancelled {
+                    lock.withLock { cancelledFirst = true }
+                    throw CancellationError()
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return SelectionContext(
+                text: "stale-word",
+                trigger: trigger,
+                grabStrategy: .accessibility,
+                environment: environment,
+                canCopy: true
+            )
+        }
+
+        return SelectionContext(
+            text: "fresh-word",
+            trigger: trigger,
+            grabStrategy: .accessibility,
+            environment: environment,
+            selectionBounds: ScreenRect(x: 300, y: 410, width: 80, height: 20),
+            anchorPoint: environment.mouseLocation,
+            canCopy: true
+        )
+    }
+}
+
+private final class ConfigurableDelayBrowserIntegration: BrowserQuerying, @unchecked Sendable {
+    private let delaySeconds: TimeInterval
+    private let urlString: String
+
+    init(delaySeconds: TimeInterval, urlString: String) {
+        self.delaySeconds = delaySeconds
+        self.urlString = urlString
+    }
+
+    func supportsBundleIdentifier(_ bundleIdentifier: String) -> Bool {
+        BuiltInPolicyCatalog.isKnownBrowser(bundleIdentifier: bundleIdentifier)
+    }
+
+    func queryActiveTab(bundleIdentifier: String, processIdentifier: Int32?) async throws -> BrowserTabInfo? {
+        try await Task.sleep(nanoseconds: UInt64(max(0, delaySeconds) * 1_000_000_000))
+        return BrowserTabInfo(
+            url: URL(string: urlString),
+            title: "Chrome Tab",
+            isAddressBarFocused: false
+        )
+    }
+}
+
+private final class ChromiumElectronAXSimulator: AccessibilityInspecting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var wordAfterActivation: String = ""
+    private var supportsManual: Bool = true
+    private var activatedAttr: String?
+
+    var lastActivatedAttribute: String? {
+        lock.withLock { activatedAttr }
+    }
+
+    func configure(wordAfterActivation: String, supportsManualAccessibility: Bool) {
+        lock.withLock {
+            self.wordAfterActivation = wordAfterActivation
+            self.supportsManual = supportsManualAccessibility
+            self.activatedAttr = nil
+        }
+    }
+
+    func probeFocusedSelection(
+        processIdentifier: Int32?,
+        timeout: TimeInterval,
+        maxDepth: Int,
+        maxElementVisits: Int
+    ) async -> AccessibilityProbeResult {
+        AccessibilityProbeResult()
+    }
+
+    func probeFocusedSelection(
+        processIdentifier: Int32?,
+        bundleIdentifier: String?,
+        timeout: TimeInterval,
+        maxDepth: Int,
+        maxElementVisits: Int
+    ) async -> AccessibilityProbeResult {
+        let (targetWord, allowManual) = lock.withLock { (wordAfterActivation, supportsManual) }
+        var manualOn = false
+        var enhancedOn = false
+
+        let activation = await SystemAccessibilityInspector.activateEnhancedAccessibilityIfNeeded(
+            bundleIdentifier: bundleIdentifier,
+            initialSelectedText: nil,
+            hasEnhancedUserInterface: false,
+            readBool: { attr in
+                attr == "AXManualAccessibility" ? manualOn : enhancedOn
+            },
+            setBool: { attr, value in
+                if attr == "AXManualAccessibility" {
+                    guard allowManual else { return false }
+                    manualOn = value
+                    return true
+                }
+                if attr == "AXEnhancedUserInterface" {
+                    enhancedOn = value
+                    return true
+                }
+                return false
+            },
+            reprobe: { () -> String? in
+                (manualOn || enhancedOn) ? targetWord : nil
+            },
+            retryWait: { _ in true },
+            hasTimeRemaining: { true }
+        )
+
+        lock.withLock {
+            activatedAttr = activation.activatedAttribute
+        }
+
+        return AccessibilityProbeResult(
+            selectedText: activation.payload,
+            selectionBounds: ScreenRect(x: 280, y: 390, width: 84, height: 20),
+            axRole: "AXStaticText",
+            hasEnhancedAccessibility: activation.hasEnhancedUserInterface,
+            capabilities: AccessibilityCapabilities(canCopy: true)
+        )
+    }
+
+    func triggerEditCopyMenuItem(processIdentifier: Int32?) async -> Bool { false }
+}
+
+private final class MutatingSlowBrowserIntegration: BrowserQuerying, @unchecked Sendable {
+    private let onQuery: @Sendable () -> Void
+
+    init(onQuery: @escaping @Sendable () -> Void) {
+        self.onQuery = onQuery
+    }
+
+    func supportsBundleIdentifier(_ bundleIdentifier: String) -> Bool {
+        BuiltInPolicyCatalog.isKnownBrowser(bundleIdentifier: bundleIdentifier)
+    }
+
+    func queryActiveTab(bundleIdentifier: String, processIdentifier: Int32?) async throws -> BrowserTabInfo? {
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        onQuery()
+        return BrowserTabInfo(
+            url: URL(string: "https://example.com/slow"),
+            title: "Slow Tab",
+            isAddressBarFocused: false
+        )
+    }
+}
+
+private final class CountingInputEventBackend: InputEventBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var starts = 0
+    private var stops = 0
+
+    var startCount: Int { lock.withLock { starts } }
+    var stopCount: Int { lock.withLock { stops } }
+
+    func start(
+        onRawEvent: @escaping @Sendable (RawInputEvent) -> Void,
+        onDirectTrigger: @escaping @Sendable (SelectionTriggerEvent) -> Void
+    ) async throws {
+        lock.withLock { starts += 1 }
+    }
+
+    func stop() async {
+        lock.withLock { stops += 1 }
+    }
+}
+
+private final class StubCursorDetector: CursorDetecting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var category: CursorCategory
+    private let delegate = CursorDetector()
+
+    init(category: CursorCategory = .iBeam) {
+        self.category = category
+    }
+
+    func setCategory(_ newCategory: CursorCategory) {
+        lock.withLock { category = newCategory }
+    }
+
+    func classify(_ snapshot: CursorImageSnapshot) -> CursorCategory {
+        lock.withLock { category }
+    }
+
+    @MainActor
+    func currentCursorCategory() -> CursorCategory {
+        lock.withLock { category }
+    }
+
+    func isSelectionCursorPermitted(
+        _ category: CursorCategory,
+        trigger: TriggerKind,
+        bundleIdentifier: String?
+    ) -> Bool {
+        delegate.isSelectionCursorPermitted(category, trigger: trigger, bundleIdentifier: bundleIdentifier)
+    }
+}
+
+private final class StubAccessibilityInspector: AccessibilityInspecting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var probeResult = AccessibilityProbeResult()
+    private var editCopyHandler: @Sendable () async -> Bool = { false }
+
+    func setProbeResult(_ result: AccessibilityProbeResult) {
+        lock.withLock { probeResult = result }
+    }
+
+    func setOnTriggerEditCopy(_ handler: @escaping @Sendable () async -> Bool) {
+        lock.withLock { editCopyHandler = handler }
+    }
+
+    func probeFocusedSelection(
+        processIdentifier: Int32?,
+        timeout: TimeInterval,
+        maxDepth: Int,
+        maxElementVisits: Int
+    ) async -> AccessibilityProbeResult {
+        lock.withLock { probeResult }
+    }
+
+    func triggerEditCopyMenuItem(processIdentifier: Int32?) async -> Bool {
+        let handler = lock.withLock { editCopyHandler }
+        return await handler()
+    }
+}
+
+private final class StubKeyEventPoster: KeyEventPosting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var copyHandler: @Sendable () async -> Bool = { false }
+
+    func setOnPostCopy(_ handler: @escaping @Sendable () async -> Bool) {
+        lock.withLock { copyHandler = handler }
+    }
+
+    func postCopyShortcut() async -> Bool {
+        let handler = lock.withLock { copyHandler }
+        return await handler()
+    }
+}
+
+private final class StubBrowserIntegration: BrowserQuerying, @unchecked Sendable {
+    func supportsBundleIdentifier(_ bundleIdentifier: String) -> Bool {
+        BuiltInPolicyCatalog.isKnownBrowser(bundleIdentifier: bundleIdentifier)
+    }
+
+    func queryActiveTab(bundleIdentifier: String, processIdentifier: Int32?) async throws -> BrowserTabInfo? {
+        BrowserTabInfo(
+            url: URL(string: "https://example.com/article"),
+            title: "Example Article",
+            isAddressBarFocused: false
+        )
+    }
+}
+
+private final class ShimPathScriptRunner: ScriptRunning, @unchecked Sendable {
+    private let realRunner: ScriptRunnerService
+    private let prependedPath: String
+    private let extraEnvironment: [String: String]
+
+    init(
+        realRunner: ScriptRunnerService,
+        prependedPath: String,
+        extraEnvironment: [String: String]
+    ) {
+        self.realRunner = realRunner
+        self.prependedPath = prependedPath
+        self.extraEnvironment = extraEnvironment
+    }
+
+    func runAppleScript(source: String, arguments: [String], timeout: TimeInterval) async throws -> ScriptRunResult {
+        try await realRunner.runAppleScript(source: source, arguments: arguments, timeout: timeout)
+    }
+
+    func runShellScript(
+        script: String,
+        interpreter: String?,
+        shellMode: ShellMode,
+        environment: [String: String],
+        standardInput: String?,
+        workingDirectory: URL?,
+        timeout: TimeInterval
+    ) async throws -> ScriptRunResult {
+        var env = environment
+        let basePath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        env["PATH"] = "\(prependedPath):\(basePath)"
+        for (k, v) in extraEnvironment {
+            env[k] = v
+        }
+        // Use .none so macOS /etc/zprofile path_helper does not reorder PATH ahead of our test shim bin directory.
+        return try await realRunner.runShellScript(
+            script: script,
+            interpreter: interpreter,
+            shellMode: .none,
+            environment: env,
+            standardInput: standardInput,
+            workingDirectory: workingDirectory,
+            timeout: timeout
+        )
+    }
+
+    func runShortcut(name: String, inputText: String?, timeout: TimeInterval) async throws -> ScriptRunResult {
+        try await realRunner.runShortcut(name: name, inputText: inputText, timeout: timeout)
+    }
+}
+
+private final class RecordingScriptRunner: ScriptRunning, @unchecked Sendable {
+    struct ShellCall: Sendable {
+        let script: String
+        let shellMode: ShellMode
+        let environment: [String: String]
+        let standardInput: String?
+    }
+
+    private let lock = NSLock()
+    private var calls: [ShellCall] = []
+
+    var shellCalls: [ShellCall] {
+        lock.withLock { calls }
+    }
+
+    func runAppleScript(source: String, arguments: [String], timeout: TimeInterval) async throws -> ScriptRunResult {
+        ScriptRunResult(exitCode: 0)
+    }
+
+    func runShellScript(
+        script: String,
+        interpreter: String?,
+        shellMode: ShellMode,
+        environment: [String: String],
+        standardInput: String?,
+        workingDirectory: URL?,
+        timeout: TimeInterval
+    ) async throws -> ScriptRunResult {
+        lock.withLock {
+            calls.append(ShellCall(
+                script: script,
+                shellMode: shellMode,
+                environment: environment,
+                standardInput: standardInput
+            ))
+        }
+        return ScriptRunResult(exitCode: 0, standardOutput: "ok")
+    }
+
+    func runShortcut(name: String, inputText: String?, timeout: TimeInterval) async throws -> ScriptRunResult {
+        ScriptRunResult(exitCode: 0)
+    }
+}
+
+private final class LockList<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [T] = []
+
+    var values: [T] {
+        lock.withLock { storage }
+    }
+
+    func append(_ value: T) {
+        lock.withLock { storage.append(value) }
+    }
+}

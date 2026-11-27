@@ -1,0 +1,250 @@
+name: BobClip
+options:
+  bundleIdPrefix: com.bobclip
+  deploymentTarget:
+    macOS: "13.5"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "13.5"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_LANGUAGE: en
+    SWIFT_STRICT_CONCURRENCY: complete
+
+targets:
+  BobClipCore:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/BobClipCore
+    settings:
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+
+  SelectionEngine:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/SelectionEngine
+    dependencies:
+      - target: BobClipCore
+    settings:
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+
+  ExtensionsRuntime:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/ExtensionsRuntime
+    dependencies:
+      - target: BobClipCore
+    settings:
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+
+  PlatformServices:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/PlatformServices
+    dependencies:
+      - target: BobClipCore
+    settings:
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+
+  UISystem:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/UISystem
+    dependencies:
+      - target: BobClipCore
+    settings:
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+
+  AppShell:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/AppShell
+    dependencies:
+      - target: BobClipCore
+      - target: SelectionEngine
+      - target: ExtensionsRuntime
+      - target: PlatformServices
+      - target: UISystem
+    settings:
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+
+  BobClipScriptRunner:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: Sources/BobClipScriptRunner
+    dependencies:
+      - target: BobClipCore
+        link: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app.script-runner
+        INFOPLIST_FILE: Resources/BobClipScriptRunner-Info.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/BobClipScriptRunner.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+
+  BobClipEventMonitor:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/BobClipEventMonitor
+    dependencies:
+      - target: BobClipCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app.event-monitor
+        ENABLE_HARDENED_RUNTIME: YES
+
+  BobClip:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/BobClip
+      - path: Resources/BobClip.sdef
+        buildPhase: resources
+      - path: Resources/AuthResponse.html
+        buildPhase: resources
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
+      - path: Resources/BobClip.icns
+        buildPhase: resources
+      - path: Resources/Extensions
+        type: folder
+        buildPhase: resources
+      - path: Resources/en.lproj
+        type: folder
+        buildPhase: resources
+      - path: Resources/es.lproj
+        type: folder
+        buildPhase: resources
+      - path: Resources/zh-Hans.lproj
+        type: folder
+        buildPhase: resources
+      - path: Resources/zh-Hant.lproj
+        type: folder
+        buildPhase: resources
+      - path: Resources/zh-HK.lproj
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: AppShell
+      - target: BobClipCore
+      - target: SelectionEngine
+      - target: ExtensionsRuntime
+      - target: PlatformServices
+      - target: UISystem
+      - target: BobClipScriptRunner
+        embed: true
+        codeSign: true
+      - target: BobClipEventMonitor
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
+          subpath: Helper
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app
+        INFOPLIST_FILE: Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/BobClip.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme:
+      testTargets:
+        - BobClipUnitTests
+        - SelectionEngineTests
+        - ExtensionsRuntimeTests
+        - PlatformServicesTests
+        - UISystemTests
+
+  BobClipUnitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/BobClipCoreTests
+      - path: Tests/BobClipIntegrationTests
+    dependencies:
+      - target: BobClipCore
+      - target: SelectionEngine
+      - target: ExtensionsRuntime
+      - target: PlatformServices
+      - target: UISystem
+      - target: AppShell
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app.unit-tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  SelectionEngineTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/SelectionEngineTests
+    dependencies:
+      - target: SelectionEngine
+      - target: BobClipCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app.selection-tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  ExtensionsRuntimeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/ExtensionsRuntimeTests
+    dependencies:
+      - target: ExtensionsRuntime
+      - target: BobClipCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app.extensions-tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  PlatformServicesTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/PlatformServicesTests
+    dependencies:
+      - target: PlatformServices
+      - target: BobClipCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app.platform-tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  UISystemTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/UISystemTests
+    dependencies:
+      - target: UISystem
+      - target: BobClipCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app.ui-tests
+        GENERATE_INFOPLIST_FILE: YES

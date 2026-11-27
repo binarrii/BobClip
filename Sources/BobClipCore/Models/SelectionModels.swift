@@ -1,0 +1,374 @@
+import CoreGraphics
+import Foundation
+
+/// How a selection event was initiated.
+public enum TriggerKind: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case drag
+    case multiClick
+    case shiftClick
+    case hold
+    case addressBar
+    case manual
+    case appleScript
+    case urlScheme
+}
+
+/// Strategy used to obtain the active selection from the target application.
+public enum GrabStrategy: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case accessibility
+    case pasteboard
+    case keyboardCopy
+    case blindKeyboard
+}
+
+/// Filtering mode for per-application exclusion/inclusion rules.
+public enum AppRuleMode: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case exclude
+    case includeOnly
+}
+
+/// Per-application rule overriding whether BobClip activates or which grab strategy it uses.
+public struct AppRule: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public var id: UUID
+    public var bundleIdentifier: String
+    public var displayName: String?
+    public var mode: AppRuleMode
+    public var isEnabled: Bool
+    public var grabStrategyOverride: GrabStrategy?
+
+    public init(
+        id: UUID = UUID(),
+        bundleIdentifier: String,
+        displayName: String? = nil,
+        mode: AppRuleMode = .exclude,
+        isEnabled: Bool = true,
+        grabStrategyOverride: GrabStrategy? = nil
+    ) {
+        self.id = id
+        self.bundleIdentifier = bundleIdentifier
+        self.displayName = displayName
+        self.mode = mode
+        self.isEnabled = isEnabled
+        self.grabStrategyOverride = grabStrategyOverride
+    }
+}
+
+/// Domain or URL pattern rule for excluding or including specific websites.
+public struct WebsiteRule: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public var id: UUID
+    public var pattern: String
+    public var mode: AppRuleMode
+    public var isEnabled: Bool
+    public var note: String?
+
+    public init(
+        id: UUID = UUID(),
+        pattern: String,
+        mode: AppRuleMode = .exclude,
+        isEnabled: Bool = true,
+        note: String? = nil
+    ) {
+        self.id = id
+        self.pattern = pattern
+        self.mode = mode
+        self.isEnabled = isEnabled
+        self.note = note
+    }
+}
+
+/// Classification of the active system cursor shape used for trigger heuristics.
+public enum CursorCategory: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case iBeam
+    case arrow
+    case pointingHand
+    case crosshair
+    case openHand
+    case closedHand
+    case resize
+    case unknown
+}
+
+/// Sendable, Hashable representation of a 2D point in screen coordinates.
+public struct ScreenPoint: Codable, Sendable, Equatable, Hashable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double = 0, y: Double = 0) {
+        self.x = x
+        self.y = y
+    }
+
+    public init(_ point: CGPoint) {
+        self.x = Double(point.x)
+        self.y = Double(point.y)
+    }
+
+    public var cgPoint: CGPoint {
+        CGPoint(x: x, y: y)
+    }
+}
+
+/// Sendable, Hashable representation of a 2D size.
+public struct ScreenSize: Codable, Sendable, Equatable, Hashable {
+    public var width: Double
+    public var height: Double
+
+    public init(width: Double = 0, height: Double = 0) {
+        self.width = width
+        self.height = height
+    }
+
+    public init(_ size: CGSize) {
+        self.width = Double(size.width)
+        self.height = Double(size.height)
+    }
+
+    public var cgSize: CGSize {
+        CGSize(width: width, height: height)
+    }
+}
+
+/// Sendable, Hashable representation of a rectangle in screen coordinates.
+public struct ScreenRect: Codable, Sendable, Equatable, Hashable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double = 0, y: Double = 0, width: Double = 0, height: Double = 0) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public init(_ rect: CGRect) {
+        self.x = Double(rect.origin.x)
+        self.y = Double(rect.origin.y)
+        self.width = Double(rect.size.width)
+        self.height = Double(rect.size.height)
+    }
+
+    public var cgRect: CGRect {
+        CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    public var origin: ScreenPoint {
+        ScreenPoint(x: x, y: y)
+    }
+
+    public var size: ScreenSize {
+        ScreenSize(width: width, height: height)
+    }
+}
+
+/// Keyboard modifier flags captured during selection or key combo actions.
+public struct ModifierFlags: OptionSet, Codable, Sendable, Equatable, Hashable {
+    public let rawValue: UInt
+
+    public init(rawValue: UInt) {
+        self.rawValue = rawValue
+    }
+
+    public static let shift = ModifierFlags(rawValue: 1 << 0)
+    public static let control = ModifierFlags(rawValue: 1 << 1)
+    public static let option = ModifierFlags(rawValue: 1 << 2)
+    public static let command = ModifierFlags(rawValue: 1 << 3)
+    public static let capsLock = ModifierFlags(rawValue: 1 << 4)
+    public static let function = ModifierFlags(rawValue: 1 << 5)
+
+    public static let standardModifiers: ModifierFlags = [.shift, .control, .option, .command]
+}
+
+/// Structured entities extracted from the selected text.
+public struct ExtractedData: Codable, Sendable, Equatable, Hashable {
+    public var urls: [URL]
+    public var nonHttpUrls: [URL]
+    public var emails: [String]
+    public var paths: [String]
+    public var isUrl: Bool
+
+    public init(
+        urls: [URL] = [],
+        nonHttpUrls: [URL] = [],
+        emails: [String] = [],
+        paths: [String] = [],
+        isUrl: Bool = false
+    ) {
+        self.urls = urls
+        self.nonHttpUrls = nonHttpUrls
+        self.emails = emails
+        self.paths = paths
+        self.isUrl = isUrl
+    }
+
+    /// HTTP and HTTPS URLs contained in `urls`.
+    public var httpUrls: [URL] {
+        urls.filter {
+            guard let scheme = $0.scheme?.lowercased() else { return false }
+            return scheme == "http" || scheme == "https"
+        }
+    }
+
+    /// True when the entire selection is a URL whose scheme is HTTP or HTTPS.
+    public var isHttpUrl: Bool {
+        isUrl && !httpUrls.isEmpty
+    }
+}
+
+/// Basic measurements of the selected text.
+public struct TextStats: Codable, Sendable, Equatable, Hashable {
+    public var characterCount: Int
+    public var trimmedCharacterCount: Int
+    public var wordCount: Int
+    public var lineCount: Int
+    public var isWhitespaceOnly: Bool
+    public var containsNewlines: Bool
+
+    public init(
+        characterCount: Int = 0,
+        trimmedCharacterCount: Int = 0,
+        wordCount: Int = 0,
+        lineCount: Int = 0,
+        isWhitespaceOnly: Bool = true,
+        containsNewlines: Bool = false
+    ) {
+        self.characterCount = characterCount
+        self.trimmedCharacterCount = trimmedCharacterCount
+        self.wordCount = wordCount
+        self.lineCount = lineCount
+        self.isWhitespaceOnly = isWhitespaceOnly
+        self.containsNewlines = containsNewlines
+    }
+
+    public init(text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.characterCount = text.count
+        self.trimmedCharacterCount = trimmed.count
+        self.isWhitespaceOnly = trimmed.isEmpty
+        self.containsNewlines = text.contains(where: \.isNewline)
+
+        if text.isEmpty {
+            self.wordCount = 0
+            self.lineCount = 0
+        } else {
+            var words = 0
+            text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byWords) { _, _, _, _ in
+                words += 1
+            }
+            self.wordCount = words
+            self.lineCount = text.components(separatedBy: .newlines).count
+        }
+    }
+}
+
+/// Active application, browser, cursor, and modifier environment at trigger time.
+public struct EnvironmentContext: Codable, Sendable, Equatable, Hashable {
+    public var bundleIdentifier: String?
+    public var appName: String?
+    public var processIdentifier: Int32?
+    public var windowTitle: String?
+    public var browserURL: URL?
+    public var browserPageTitle: String?
+    public var isAddressBarFocused: Bool
+    public var isEditableField: Bool
+    public var isSecureField: Bool
+    public var isFullscreen: Bool
+    public var cursorCategory: CursorCategory
+    public var modifiers: ModifierFlags
+    public var mouseLocation: ScreenPoint?
+
+    public init(
+        bundleIdentifier: String? = nil,
+        appName: String? = nil,
+        processIdentifier: Int32? = nil,
+        windowTitle: String? = nil,
+        browserURL: URL? = nil,
+        browserPageTitle: String? = nil,
+        isAddressBarFocused: Bool = false,
+        isEditableField: Bool = false,
+        isSecureField: Bool = false,
+        isFullscreen: Bool = false,
+        cursorCategory: CursorCategory = .unknown,
+        modifiers: ModifierFlags = [],
+        mouseLocation: ScreenPoint? = nil
+    ) {
+        self.bundleIdentifier = bundleIdentifier
+        self.appName = appName
+        self.processIdentifier = processIdentifier
+        self.windowTitle = windowTitle
+        self.browserURL = browserURL
+        self.browserPageTitle = browserPageTitle
+        self.isAddressBarFocused = isAddressBarFocused
+        self.isEditableField = isEditableField
+        self.isSecureField = isSecureField
+        self.isFullscreen = isFullscreen
+        self.cursorCategory = cursorCategory
+        self.modifiers = modifiers
+        self.mouseLocation = mouseLocation
+    }
+}
+
+/// Complete snapshot of a grabbed text selection and its surrounding environment.
+public struct SelectionContext: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public var id: UUID
+    public var text: String
+    public var html: String?
+    public var rtfData: Data?
+    public var trigger: TriggerKind
+    public var grabStrategy: GrabStrategy
+    public var environment: EnvironmentContext
+    public var extracted: ExtractedData
+    public var stats: TextStats
+    public var selectionBounds: ScreenRect?
+    public var anchorPoint: ScreenPoint?
+    public var canCopy: Bool
+    public var canCut: Bool
+    public var canPaste: Bool
+    public var hasFormatting: Bool
+    public var capturedAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        text: String,
+        html: String? = nil,
+        rtfData: Data? = nil,
+        trigger: TriggerKind = .manual,
+        grabStrategy: GrabStrategy = .accessibility,
+        environment: EnvironmentContext = EnvironmentContext(),
+        extracted: ExtractedData = ExtractedData(),
+        stats: TextStats? = nil,
+        selectionBounds: ScreenRect? = nil,
+        anchorPoint: ScreenPoint? = nil,
+        canCopy: Bool = true,
+        canCut: Bool = false,
+        canPaste: Bool = false,
+        hasFormatting: Bool = false,
+        capturedAt: Date = Date()
+    ) {
+        self.id = id
+        self.text = text
+        self.html = html
+        self.rtfData = rtfData
+        self.trigger = trigger
+        self.grabStrategy = grabStrategy
+        self.environment = environment
+        self.extracted = extracted
+        self.stats = stats ?? TextStats(text: text)
+        self.selectionBounds = selectionBounds
+        self.anchorPoint = anchorPoint
+        self.canCopy = canCopy
+        self.canCut = canCut
+        self.canPaste = canPaste
+        self.hasFormatting = hasFormatting
+        self.capturedAt = capturedAt
+    }
+
+    public var isEmpty: Bool {
+        text.isEmpty
+    }
+
+    public var isEditable: Bool {
+        environment.isEditableField || canCut || canPaste
+    }
+}
