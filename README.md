@@ -1,18 +1,20 @@
 # BobClip
 
-> **BobClip** 是 macOS 平台上 **PopClip** 的免费开源平替，基于 Swift 6 原生构建的轻量划词弹出栏与扩展动作工具（`macOS 13.5+`、AppKit + SwiftUI + JavaScriptCore + CoreData）。
+**English** | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [Español](README.es.md)
 
-## 主要特性
+> **BobClip** is a free, open-source alternative to **PopClip** for macOS — a lightweight native text-selection popup bar and extension runner built with Swift 6 (`macOS 13.5+`, AppKit + SwiftUI + JavaScriptCore + CoreData).
 
-- **原生划词弹出栏**：选中文本后自动在选区上方/下方弹出浮动工具栏（支持双击选词、拖拽划词、Shift+点击、长按以及浏览器地址栏等触发手势）。
-- **内置常用动作**：开箱提供拷贝（含 Shift 纯文本拷贝）、剪切、粘贴、词典查词、打开链接、在访达中显示、网页搜索与拼写检查，并内置 **NextAI Translator** 划词翻译扩展。
-- **可扩展动作引擎**：支持 JavaScript / TypeScript、Shell 脚本、AppleScript、快捷指令（Shortcuts）以及 URL / Service 动作；支持 `#bobclip` 等代码片段一键安装与可视化编辑。
-- **多语言与高度可定制**：支持简体中文、繁体中文（香港/台湾）、English、Español，提供外观主题、尺寸、圆角、全局快捷键、应用与网站黑白名单规则。
-- **安全与权限防护**：优先使用纯异步非阻塞的 `NSEvent` 全局监听，不创建阻塞式事件挂钩；权限撤销时自动清理并降级监听，同时支持权限状态实时同步与一键重置授权。
+## Key Features
 
-## 模块架构
+- **Native Selection Popup Bar**: Automatically displays a floating action bar above or below selected text across macOS apps (supporting double-click word selection, drag selection, Shift+click, press-and-hold, and browser address bar triggers).
+- **Built-in Essential Actions**: Ships out of the box with Copy (hold Shift for plain text), Cut, Paste, Dictionary Lookup, Open Link, Reveal in Finder, Web Search, and Spelling check, plus the bundled **NextAI Translator** extension.
+- **Extensible Action Runtime**: Runs JavaScript / TypeScript, Shell scripts, AppleScript, Shortcuts, URL templates, and macOS Services, with inline `#bobclip` snippet detection and visual action customization.
+- **Multilingual & Highly Customizable**: Full UI localization in English, Español, 简体中文, and 繁體中文, with configurable themes, popup sizes, corner radius, global hotkeys, and per-app / per-website exclusion or inclusion rules.
+- **Safe Non-Blocking Event Monitoring**: Prefers pure asynchronous non-blocking `NSEvent` global monitors without installing blocking input taps, tears down privileged monitors immediately if permissions are revoked, and provides live permission status sync plus one-click permission reset.
 
-BobClip 采用分层 Swift 6 模块化架构，各子系统通过 `BobClipCore` 中的协议与数据模型解耦：
+## Module Architecture
+
+BobClip is structured into decoupled Swift 6 modules built against shared protocols and models in `BobClipCore`:
 
 ```text
                   ┌─────────────────────┐
@@ -35,12 +37,12 @@ BobClip 采用分层 Swift 6 模块化架构，各子系统通过 `BobClipCore` 
                   └─────────────────────┘
 ```
 
-### 辅助进程
+### Helper Binaries
 
-- **`BobClipScriptRunner.xpc`**（`com.bobclip.app.script-runner`）：位于 `Contents/XPCServices/`，用于在独立 XPC 进程中执行 AppleScript、Shell 脚本与快捷指令。
-- **`BobClipEventMonitor`**：位于 `Contents/MacOS/Helper/`，独立的低延迟输入事件监听辅助进程。
+- **`BobClipScriptRunner.xpc`** (`com.bobclip.app.script-runner`): Out-of-process XPC service inside `Contents/XPCServices/` for executing AppleScripts, shell scripts, and Shortcuts.
+- **`BobClipEventMonitor`**: Standalone low-latency input event monitoring helper binary inside `Contents/MacOS/Helper/`.
 
-## 构建与测试
+## Building & Testing
 
 ### Swift Package Manager
 
@@ -57,6 +59,6 @@ xcodegen generate
 xcodebuild -project BobClip.xcodeproj -scheme BobClip -configuration Release CODE_SIGNING_ALLOWED=NO build
 ```
 
-## 开源许可与说明
+## License & Notes
 
-BobClip 基于公开的 macOS SDK 文档与原生技术规范从零编写。
+BobClip is written from the ground up using public macOS SDK documentation and native platform APIs.
