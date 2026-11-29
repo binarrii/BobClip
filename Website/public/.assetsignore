@@ -19,11 +19,15 @@ assets/**
 !assets/layout/layout.js
 !assets/icons/
 !assets/icons/**
+assets/icons/demo/**
+assets/icons/demo.html
 !assets/diagrams/
 !assets/diagrams/diagram.css
 !assets/diagrams/diagram.js
 !assets/diagrams/mount.js
 !assets/diagrams/presets.json
+assets/diagrams/demo.html
+assets/diagrams/lab.html
 !assets/effects/
 !assets/effects/fx.js
 !assets/effects/gradient-mesh/

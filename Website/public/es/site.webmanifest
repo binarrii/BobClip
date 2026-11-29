@@ -1,0 +1,20 @@
+{
+  "name": "BobClip",
+  "short_name": "BobClip",
+  "description": "Barra de acciones de código abierto para texto seleccionado en macOS y ejecutor de extensiones desarrollado en Swift 6.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "/es/",
+  "scope": "/es/",
+  "display": "standalone",
+  "background_color": "#161c1a",
+  "theme_color": "#161c1a",
+  "icons": [
+    {
+      "src": "/media/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+# BobClip — BobClip 完整技術參考
+
+> BobClip 是專為 macOS 13.5 及更新版本（相容 Apple 晶片與 Intel）設計的原生劃詞操作列與腳本擴充執行器，以 Swift 6（AppKit、SwiftUI、JavaScriptCore 與 CoreData）開發並於 GitHub 免費開源。內建 8 項核心動作、NextAI 翻譯、.bobclipextz 擴充套件、#bobclip 內嵌片段與 BobClipScriptRunner.xpc 獨立進程隔離執行。
+
+## 技術規格
+
+- 版本：0.1.0 (build 1)
+- Bundle Identifier：com.bobclip.app
+- XPC 服務：com.bobclip.app.script-runner (BobClipScriptRunner.xpc)
+- 事件監控輔助程式：BobClipEventMonitor
+- URL Scheme：bobclip://
+- 系統需求：macOS 13.5 或更新版本（Apple Silicon 與 Intel）
+- 技術架構：Swift 6, AppKit, SwiftUI, JavaScriptCore, CoreData
+
+## 核心特色
+
+- 全系統原生劃詞懸浮操作列，支援雙擊選字、拖曳選取、Shift+點擊、長按選區及瀏覽器網址列觸發。
+- 開箱內建 8 項核心動作（複製 / 按住 Shift 純文字複製、剪下、貼上、辭典查詢、開啟連結、在 Finder 中顯示、網頁搜尋、檢查拼字）與 NextAI 翻譯。
+- 支援 .bobclipextz 擴充套件及 #bobclip 內嵌 YAML/JavaScript 片段，透過 BOBCLIP_TEXT 環境變數讀取選取文字。
+- 透過 BobClipScriptRunner.xpc (com.bobclip.app.script-runner) 獨立 XPC 進程安全執行 JavaScriptCore、Shell、AppleScript 與捷徑。
+- 採用純非同步非阻塞 NSEvent 全域事件監聽架構，於撤銷輔助使用權限瞬間立即釋放監聽端口而不凍結桌面。
+- 支援應用程式排除清單、瀏覽器網域規則、淺色/深色主題與大小調整（22–38 pt），提供繁體中文、简体中文、English 與 Español 四種介面語言。
+
+## 內建動作清單
+
+- 複製
+- 剪下
+- 貼上
+- 查詢辭典
+- 開啟連結
+- 在 Finder 中顯示
+- 網頁搜尋
+- 檢查拼字
+- NextAI 翻譯
+
+## 擴充套件與內嵌片段
+
+- 直接安裝 .bobclipextz 擴充套件，或在任意編輯器選取 #bobclip 片段一鍵建立自訂動作。
+- 選取以 #bobclip 開頭的 YAML 或 JS 程式碼區塊，即可透過 BOBCLIP_TEXT 產生新動作。
+- BobClipScriptRunner.xpc 在主介面進程之外安全執行 JavaScriptCore、Shell、AppleScript 與捷徑。
+
+```yaml
+#bobclip
+name: Word Count
+shell script: |
+  echo "$BOBCLIP_TEXT" | wc -w
+after: show-result
+```
+
+## 模組架構與隱私模型
+
+- 基於 BobClipCore 共用協定拆分 AppShell、SelectionEngine、ExtensionsRuntime、UISystem 與 PlatformServices 模組。
+- 優先採用純非同步 NSEvent 全域監聽，於輔助使用權限撤銷時立即清除監聽資源，確保系統操作流暢。
+- 所有外部腳本（JavaScriptCore、Shell、AppleScript、捷徑）皆由獨立的 BobClipScriptRunner.xpc 進程隔離執行。
+- 擴充套件與設定僅儲存於本機 ~/Library/Application Support/BobClip/，無遙測或追蹤資料上傳。
+
+## 常見問題解答
+
+### 支援哪些 Mac 裝置？
+
+相容 Apple 晶片與 Intel 處理器，執行 macOS 13.5 或更新版本。
+
+### BobClip 完全免費嗎？
+
+是的，BobClip 完全免費並於 GitHub 開源釋出，無需訂閱或啟用金鑰。
+
+### 為何需要輔助使用權限？
+
+用於讀取選取範圍與觸發複製貼上。BobClip 採用非阻塞 NSEvent 監聽，關閉權限時立即停止而不凍結系統。
+
+### 支援哪些擴充與腳本格式？
+
+支援 .bobclipextz 擴充套件與 #bobclip 內嵌 YAML/JavaScript 程式碼片段。
+
+### 首次開啟出現安全警告怎麼辦？
+
+GitHub 釋出版本採用本地臨時簽署（ad-hoc），尚未經 Apple 公證。 [閱讀 Apple 官方應用程式開啟指南](https://support.apple.com/zh-hk/102445)。
+
+## 語言
+
+- [English](https://bobclip.skyviiew.com/) · [BobClip product facts](https://bobclip.skyviiew.com/llms.txt) · [BobClip full technical reference](https://bobclip.skyviiew.com/llms-full.txt)
+- [Español](https://bobclip.skyviiew.com/es/) · [Datos del producto BobClip](https://bobclip.skyviiew.com/es/llms.txt) · [Referencia técnica completa de BobClip](https://bobclip.skyviiew.com/es/llms-full.txt)
+- [简体中文](https://bobclip.skyviiew.com/zh-CN/) · [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/llms.txt) · [BobClip 完整技术参考](https://bobclip.skyviiew.com/zh-CN/llms-full.txt)
+- [繁體中文](https://bobclip.skyviiew.com/zh-Hant/) · [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/llms.txt) · [BobClip 完整技術參考](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
+
+## 相關連結
+
+- [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/)
+- [BobClip 完整技術參考](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
+- [使用說明](https://github.com/binarrii/BobClip/blob/main/README.zh-Hant.md)
+- [下載 BobClip](https://github.com/binarrii/BobClip/releases/latest)
+- [更新說明](https://github.com/binarrii/BobClip/releases)
+- [檢視 GitHub 原始碼](https://github.com/binarrii/BobClip)
+- [回報問題](https://github.com/binarrii/BobClip/issues)
+- [閱讀 Apple 官方應用程式開啟指南](https://support.apple.com/zh-hk/102445)

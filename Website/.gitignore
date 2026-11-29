@@ -35,11 +35,15 @@ public/assets/**
 !public/assets/layout/layout.js
 !public/assets/icons/
 !public/assets/icons/**
+public/assets/icons/demo/
+public/assets/icons/demo.html
 !public/assets/diagrams/
 !public/assets/diagrams/diagram.css
 !public/assets/diagrams/diagram.js
 !public/assets/diagrams/mount.js
 !public/assets/diagrams/presets.json
+public/assets/diagrams/demo.html
+public/assets/diagrams/lab.html
 !public/assets/effects/
 !public/assets/effects/fx.js
 !public/assets/effects/gradient-mesh/

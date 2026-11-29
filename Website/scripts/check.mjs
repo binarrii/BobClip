@@ -42,35 +42,63 @@ for (const entry of locales) {
   const locale = entry.id;
   const catalog = JSON.parse(fs.readFileSync(new URL(`../locales/${locale}.json`, import.meta.url), 'utf8'));
   const m = { ...catalog, ...entry, html_lang: entry.lang };
+  const canonical = origin + m.path;
   assert.ok(headers.includes(`${m.path}\n  Content-Language: ${m.lang}\n`));
+  assert.ok(headers.includes(`Link: <${canonical}llms.txt>; rel="alternate"; type="text/plain", <${canonical}llms-full.txt>; rel="service-doc"; type="text/plain"`));
   assert.ok(headers.includes(`${m.path}llms.txt\n  Content-Language: ${m.lang}\n  Content-Type: text/plain; charset=utf-8`));
+  assert.ok(headers.includes(`${m.path}llms-full.txt\n  Content-Language: ${m.lang}\n  Content-Type: text/plain; charset=utf-8`));
+  assert.ok(headers.includes(`${m.path}site.webmanifest\n  Content-Language: ${m.lang}\n  Content-Type: application/manifest+json; charset=utf-8`));
   const html = fs.readFileSync(new URL(`${m.path.slice(1)}index.html`, root), 'utf8');
   const schema = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  const org = schema['@graph'].find(item => item['@type'] === 'Organization');
   const app = schema['@graph'].find(item => item['@type'] === 'SoftwareApplication');
+  const source = schema['@graph'].find(item => item['@type'] === 'SoftwareSourceCode');
   const page = schema['@graph'].find(item => item['@type'] === 'WebPage');
   const website = schema['@graph'].find(item => item['@type'] === 'WebSite');
-  const canonical = origin + m.path;
+  const primaryImage = schema['@graph'].find(item => item['@type'] === 'ImageObject');
+  const breadcrumb = schema['@graph'].find(item => item['@type'] === 'BreadcrumbList');
 
   assert.ok(html.includes(`<html lang="${m.lang}" dir="${m.dir}" data-locale="${locale}"`));
   assert.equal(plain(html.match(/<title>(.*?)<\/title>/)[1]), m.meta_title);
   assert.ok(html.includes(`<link rel="canonical" href="${canonical}">`));
+  assert.ok(html.includes(`<meta name="keywords" content="${m.keywords}">`));
+  assert.ok(html.includes('<meta property="og:site_name" content="BobClip">'));
   assert.ok(html.includes(`<meta property="og:url" content="${canonical}">`));
   assert.ok(html.includes(`<meta property="og:locale" content="${m.og}">`));
+  assert.ok(html.includes('<meta property="og:image:type" content="image/jpeg">'));
+  assert.ok(html.includes('<meta property="og:image:width" content="1440">'));
+  assert.ok(html.includes('<meta property="og:image:height" content="900">'));
+  assert.ok(html.includes('name="twitter:image:alt"'));
+  assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="${canonical}llms-full.txt"`));
+  assert.ok(html.includes(`<link rel="manifest" href="${m.path}site.webmanifest">`));
+  assert.ok(html.includes('src="/media/app-icon.png" alt="" width="32" height="32" fetchpriority="high"'));
   assert.equal((html.match(/property="og:locale:alternate"/g) ?? []).length, locales.length - 1);
   for (const [lang, url] of Object.entries(expectedAlternates)) {
     assert.ok(html.includes(`<link rel="alternate" hreflang="${lang}" href="${url}">`), `${locale}: missing alternate ${lang}`);
   }
   assert.equal((html.match(/hreflang="x-default"/g) ?? []).length, 1);
 
+  assert.equal(org.name, 'Skyviiew');
   assert.equal(app.name, 'BobClip');
   assert.equal(app.softwareVersion, '0.1.0');
   assert.equal(app.inLanguage.length, 4);
   assert.equal(app.downloadUrl, 'https://github.com/binarrii/BobClip/releases/latest');
   assert.equal(app.releaseNotes, 'https://github.com/binarrii/BobClip/releases');
+  assert.equal(app.offers.price, '0');
+  assert.equal(app.offers.priceCurrency, 'USD');
+  assert.equal(app.featureList.length, 6);
+  assert.equal(app.screenshot, `${canonical}share.jpg`);
+  assert.equal(source.programmingLanguage, 'Swift 6');
+  assert.equal(source.codeRepository, 'https://github.com/binarrii/BobClip');
   assert.equal((html.split(`href="${app.downloadUrl}"`).length - 1), 3);
   assert.ok(!html.includes('{{'), `${locale}: unresolved template token`);
   assert.equal(page.url, canonical);
   assert.equal(page.inLanguage, m.lang);
+  assert.ok(page.dateModified);
+  assert.equal(page.speakable['@type'], 'SpeakableSpecification');
+  assert.equal(primaryImage.width, 1440);
+  assert.equal(primaryImage.height, 900);
+  assert.equal(breadcrumb.itemListElement.length, m.path === '/' ? 1 : 2);
   assert.deepEqual(website.inLanguage, locales.map(item => item.lang));
 
   // Verify open FAQ parity with FAQPage JSON-LD
@@ -99,18 +127,40 @@ for (const entry of locales) {
   assert.deepEqual(choices, { system: '/?lang=system', ...routes });
 
   const geo = fs.readFileSync(new URL(`${m.path.slice(1)}llms.txt`, root), 'utf8');
-  assert.ok(geo.includes(app.downloadUrl));
-  assert.ok(!forbiddenBrandPattern.test(geo));
+  const geoFull = fs.readFileSync(new URL(`${m.path.slice(1)}llms-full.txt`, root), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(new URL(`${m.path.slice(1)}site.webmanifest`, root), 'utf8'));
+  assert.equal(manifest.lang, m.lang);
+  assert.equal(manifest.start_url, m.path);
+  for (const doc of [geo, geoFull]) {
+    assert.ok(doc.includes(app.downloadUrl));
+    assert.ok(!forbiddenBrandPattern.test(doc));
+    for (const edition of locales) {
+      assert.ok(doc.includes(`](${origin + edition.path})`));
+      assert.ok(doc.includes(`](${origin + edition.path}llms.txt)`));
+      assert.ok(doc.includes(`](${origin + edition.path}llms-full.txt)`));
+    }
+  }
+  assert.ok(geoFull.includes('com.bobclip.app'));
+  assert.ok(geoFull.includes('BobClipScriptRunner.xpc'));
+  assert.ok(geoFull.includes('BOBCLIP_TEXT'));
   assert.ok(sitemap.includes(`<loc>${canonical}</loc>`));
+  assert.ok(sitemap.includes(`<image:loc>${canonical}share.jpg</image:loc>`));
 
   const runtime = scriptData(html, 'site-i18n');
   assert.equal(runtime.locale, locale);
-  console.log(`PASS ${locale}: static HTML, GitHub release CTA, FAQ parity, GEO, zero legacy refs`);
+  console.log(`PASS ${locale}: static HTML, rich SEO/JSON-LD, GEO llms/llms-full, manifest, GitHub CTA, zero legacy refs`);
 }
 
 assert.equal((sitemap.match(/<url>/g) ?? []).length, locales.length);
-assert.ok(fs.readFileSync(new URL('robots.txt', root), 'utf8').includes(`${origin}/sitemap.xml`));
-assert.ok(fs.readFileSync(new URL('404.html', root), 'utf8').includes('noindex'));
+assert.equal((sitemap.match(/<lastmod>/g) ?? []).length, locales.length);
+assert.ok(sitemap.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'));
+const robotsTxt = fs.readFileSync(new URL('robots.txt', root), 'utf8');
+for (const bot of ['GPTBot', 'OAI-SearchBot', 'ClaudeBot', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended']) {
+  assert.ok(robotsTxt.includes(bot), `robots.txt missing ${bot}`);
+}
+assert.ok(robotsTxt.includes(`${origin}/sitemap.xml`));
+assert.ok(fs.readFileSync(new URL('404.html', root), 'utf8').includes('noindex, follow'));
+assert.ok(headers.includes('X-Robots-Tag: index, follow'));
 
 // Verify client language routing logic
 const languageScript = fs.readFileSync(new URL('language.js', root), 'utf8');

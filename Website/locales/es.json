@@ -126,5 +126,36 @@
   "legal_copy": "© 2026 Skyviiew · BobClip",
   "language": "Idioma",
   "facts_heading": "Datos clave",
-  "sources_heading": "Fuentes"
+  "sources_heading": "Fuentes",
+  "full_facts_label": "Referencia técnica completa de BobClip",
+  "keywords": "BobClip, barra de selección macOS, menú flotante Mac, utilidad Swift 6, fragmentos #bobclip, extensión .bobclipextz, ejecutor XPC, NextAI Translator",
+  "geo_summary": "BobClip es una barra de acciones nativa, gratuita y de código abierto para texto seleccionado en macOS, construida con Swift 6 (AppKit, SwiftUI, JavaScriptCore y CoreData) para macOS 13.5 o posterior en Apple silicon e Intel. Incluye 8 acciones integradas, NextAI Translator, paquetes .bobclipextz, fragmentos en línea #bobclip en YAML o JavaScript y ejecución aislada mediante BobClipScriptRunner.xpc.",
+  "geo_features": [
+    "Barra flotante nativa junto al texto seleccionado en macOS compatible con doble clic, arrastre, Shift+clic, pulsación larga y barra de direcciones.",
+    "8 acciones integradas (Copiar con Shift para texto plano, Cortar, Pegar, Diccionario, Abrir enlace, Mostrar en Finder, Búsqueda web y Ortografía) más NextAI Translator.",
+    "Extensiones personalizadas mediante paquetes .bobclipextz y fragmentos #bobclip en YAML o JavaScript que leen BOBCLIP_TEXT.",
+    "Aislamiento de scripts en proceso externo con BobClipScriptRunner.xpc (com.bobclip.app.script-runner) para JavaScriptCore, Shell, AppleScript y Atajos.",
+    "Monitorización global NSEvent asíncrona y no bloqueante con apagado inmediato al revocar el permiso de Accesibilidad.",
+    "Exclusiones por aplicación, reglas por dominio en navegadores, temas (Automático, Claro, Oscuro), tamaños (22–38 pt) y 4 idiomas (English, Español, 简体中文, 繁體中文)."
+  ],
+  "geo_specs_heading": "Especificaciones técnicas",
+  "geo_actions_heading": "Acciones integradas",
+  "geo_extensions_heading": "Extensiones y fragmentos en línea",
+  "geo_architecture_heading": "Arquitectura y privacidad",
+  "geo_faq_heading": "Preguntas frecuentes",
+  "geo_specs": [
+    "Versión: 0.1.0 (build 1)",
+    "Identificador de paquete: com.bobclip.app",
+    "Servicio XPC: com.bobclip.app.script-runner (BobClipScriptRunner.xpc)",
+    "Proceso de eventos: BobClipEventMonitor",
+    "Esquema de URL: bobclip://",
+    "Requisitos del sistema: macOS 13.5 o posterior (Apple silicon e Intel)",
+    "Tecnologías: Swift 6, AppKit, SwiftUI, JavaScriptCore, CoreData"
+  ],
+  "geo_architecture": [
+    "Arquitectura modular en Swift 6 organizada en BobClipCore, AppShell, SelectionEngine, ExtensionsRuntime, UISystem y PlatformServices.",
+    "Usa monitores globales NSEvent asíncronos sin bloqueo y libera la captura al instante si se revoca la Accesibilidad.",
+    "Ejecuta scripts externos (JavaScriptCore, Shell, AppleScript y Atajos) fuera de la interfaz principal mediante BobClipScriptRunner.xpc.",
+    "Guarda extensiones y datos localmente en ~/Library/Application Support/BobClip/ sin telemetría ni rastreo."
+  ]
 }

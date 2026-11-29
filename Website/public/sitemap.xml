@@ -1,7 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://bobclip.skyviiew.com/</loc>
+    <lastmod>2026-11-29</lastmod>
+    <image:image>
+      <image:loc>https://bobclip.skyviiew.com/share.jpg</image:loc>
+      <image:title>BobClip: text-selection action bar for macOS</image:title>
+      <image:caption>Interactive BobClip text selection bar over a document editor</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://bobclip.skyviiew.com/media/app-icon.png</image:loc>
+      <image:title>BobClip</image:title>
+    </image:image>
     <xhtml:link rel="alternate" hreflang="en" href="https://bobclip.skyviiew.com/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://bobclip.skyviiew.com/es/"/>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://bobclip.skyviiew.com/zh-CN/"/>
@@ -10,6 +20,16 @@
   </url>
   <url>
     <loc>https://bobclip.skyviiew.com/es/</loc>
+    <lastmod>2026-11-29</lastmod>
+    <image:image>
+      <image:loc>https://bobclip.skyviiew.com/es/share.jpg</image:loc>
+      <image:title>BobClip: barra de acciones al seleccionar texto en macOS</image:title>
+      <image:caption>Barra interactiva de BobClip sobre un editor de texto</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://bobclip.skyviiew.com/media/app-icon.png</image:loc>
+      <image:title>BobClip</image:title>
+    </image:image>
     <xhtml:link rel="alternate" hreflang="en" href="https://bobclip.skyviiew.com/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://bobclip.skyviiew.com/es/"/>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://bobclip.skyviiew.com/zh-CN/"/>
@@ -18,6 +38,16 @@
   </url>
   <url>
     <loc>https://bobclip.skyviiew.com/zh-CN/</loc>
+    <lastmod>2026-11-29</lastmod>
+    <image:image>
+      <image:loc>https://bobclip.skyviiew.com/zh-CN/share.jpg</image:loc>
+      <image:title>BobClip：macOS 原生划词即用操作栏</image:title>
+      <image:caption>文档编辑器中的 BobClip 划词操作栏交互预览</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://bobclip.skyviiew.com/media/app-icon.png</image:loc>
+      <image:title>BobClip</image:title>
+    </image:image>
     <xhtml:link rel="alternate" hreflang="en" href="https://bobclip.skyviiew.com/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://bobclip.skyviiew.com/es/"/>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://bobclip.skyviiew.com/zh-CN/"/>
@@ -26,6 +56,16 @@
   </url>
   <url>
     <loc>https://bobclip.skyviiew.com/zh-Hant/</loc>
+    <lastmod>2026-11-29</lastmod>
+    <image:image>
+      <image:loc>https://bobclip.skyviiew.com/zh-Hant/share.jpg</image:loc>
+      <image:title>BobClip：macOS 原生劃詞即用操作列</image:title>
+      <image:caption>文件編輯器中的 BobClip 劃詞操作列互動預覽</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://bobclip.skyviiew.com/media/app-icon.png</image:loc>
+      <image:title>BobClip</image:title>
+    </image:image>
     <xhtml:link rel="alternate" hreflang="en" href="https://bobclip.skyviiew.com/"/>
     <xhtml:link rel="alternate" hreflang="es" href="https://bobclip.skyviiew.com/es/"/>
     <xhtml:link rel="alternate" hreflang="zh-Hans" href="https://bobclip.skyviiew.com/zh-CN/"/>

@@ -1,0 +1,20 @@
+{
+  "name": "BobClip",
+  "short_name": "BobClip",
+  "description": "A free, open-source macOS text-selection action bar and extensible script runner built with Swift 6.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#161c1a",
+  "theme_color": "#161c1a",
+  "icons": [
+    {
+      "src": "/media/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

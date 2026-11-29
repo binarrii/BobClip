@@ -5,41 +5,110 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=()
 
 /assets/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
 
 /media/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+
+/404.html
+  X-Robots-Tag: noindex, follow
 
 /robots.txt
   Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
 
 /sitemap.xml
   Content-Type: application/xml; charset=utf-8
+  Cache-Control: public, max-age=3600
 
 /
   Content-Language: en
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Robots-Tag: index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1
+  Link: <https://bobclip.skyviiew.com/llms.txt>; rel="alternate"; type="text/plain", <https://bobclip.skyviiew.com/llms-full.txt>; rel="service-doc"; type="text/plain"
 
 /llms.txt
   Content-Language: en
   Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+  X-Robots-Tag: index, follow
+
+/llms-full.txt
+  Content-Language: en
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+  X-Robots-Tag: index, follow
+
+/site.webmanifest
+  Content-Language: en
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: public, max-age=86400
 
 /es/
   Content-Language: es
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Robots-Tag: index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1
+  Link: <https://bobclip.skyviiew.com/es/llms.txt>; rel="alternate"; type="text/plain", <https://bobclip.skyviiew.com/es/llms-full.txt>; rel="service-doc"; type="text/plain"
 
 /es/llms.txt
   Content-Language: es
   Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+  X-Robots-Tag: index, follow
+
+/es/llms-full.txt
+  Content-Language: es
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+  X-Robots-Tag: index, follow
+
+/es/site.webmanifest
+  Content-Language: es
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: public, max-age=86400
 
 /zh-CN/
   Content-Language: zh-Hans
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Robots-Tag: index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1
+  Link: <https://bobclip.skyviiew.com/zh-CN/llms.txt>; rel="alternate"; type="text/plain", <https://bobclip.skyviiew.com/zh-CN/llms-full.txt>; rel="service-doc"; type="text/plain"
 
 /zh-CN/llms.txt
   Content-Language: zh-Hans
   Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+  X-Robots-Tag: index, follow
+
+/zh-CN/llms-full.txt
+  Content-Language: zh-Hans
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+  X-Robots-Tag: index, follow
+
+/zh-CN/site.webmanifest
+  Content-Language: zh-Hans
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: public, max-age=86400
 
 /zh-Hant/
   Content-Language: zh-Hant
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Robots-Tag: index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1
+  Link: <https://bobclip.skyviiew.com/zh-Hant/llms.txt>; rel="alternate"; type="text/plain", <https://bobclip.skyviiew.com/zh-Hant/llms-full.txt>; rel="service-doc"; type="text/plain"
 
 /zh-Hant/llms.txt
   Content-Language: zh-Hant
   Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+  X-Robots-Tag: index, follow
+
+/zh-Hant/llms-full.txt
+  Content-Language: zh-Hant
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+  X-Robots-Tag: index, follow
+
+/zh-Hant/site.webmanifest
+  Content-Language: zh-Hant
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: public, max-age=86400

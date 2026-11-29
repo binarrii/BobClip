@@ -1,0 +1,20 @@
+{
+  "name": "BobClip",
+  "short_name": "BobClip",
+  "description": "免费开源的 macOS 原生划词即用操作栏与扩展运行器，基于 Swift 6 打造。",
+  "lang": "zh-Hans",
+  "dir": "ltr",
+  "start_url": "/zh-CN/",
+  "scope": "/zh-CN/",
+  "display": "standalone",
+  "background_color": "#161c1a",
+  "theme_color": "#161c1a",
+  "icons": [
+    {
+      "src": "/media/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

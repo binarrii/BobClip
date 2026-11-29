@@ -1,0 +1,95 @@
+# BobClip — Referencia técnica completa de BobClip
+
+> BobClip es una barra de acciones nativa, gratuita y de código abierto para texto seleccionado en macOS, construida con Swift 6 (AppKit, SwiftUI, JavaScriptCore y CoreData) para macOS 13.5 o posterior en Apple silicon e Intel. Incluye 8 acciones integradas, NextAI Translator, paquetes .bobclipextz, fragmentos en línea #bobclip en YAML o JavaScript y ejecución aislada mediante BobClipScriptRunner.xpc.
+
+## Especificaciones técnicas
+
+- Versión: 0.1.0 (build 1)
+- Identificador de paquete: com.bobclip.app
+- Servicio XPC: com.bobclip.app.script-runner (BobClipScriptRunner.xpc)
+- Proceso de eventos: BobClipEventMonitor
+- Esquema de URL: bobclip://
+- Requisitos del sistema: macOS 13.5 o posterior (Apple silicon e Intel)
+- Tecnologías: Swift 6, AppKit, SwiftUI, JavaScriptCore, CoreData
+
+## Datos clave
+
+- Barra flotante nativa junto al texto seleccionado en macOS compatible con doble clic, arrastre, Shift+clic, pulsación larga y barra de direcciones.
+- 8 acciones integradas (Copiar con Shift para texto plano, Cortar, Pegar, Diccionario, Abrir enlace, Mostrar en Finder, Búsqueda web y Ortografía) más NextAI Translator.
+- Extensiones personalizadas mediante paquetes .bobclipextz y fragmentos #bobclip en YAML o JavaScript que leen BOBCLIP_TEXT.
+- Aislamiento de scripts en proceso externo con BobClipScriptRunner.xpc (com.bobclip.app.script-runner) para JavaScriptCore, Shell, AppleScript y Atajos.
+- Monitorización global NSEvent asíncrona y no bloqueante con apagado inmediato al revocar el permiso de Accesibilidad.
+- Exclusiones por aplicación, reglas por dominio en navegadores, temas (Automático, Claro, Oscuro), tamaños (22–38 pt) y 4 idiomas (English, Español, 简体中文, 繁體中文).
+
+## Acciones integradas
+
+- Copiar
+- Cortar
+- Pegar
+- Consultar diccionario
+- Abrir enlace
+- Mostrar en Finder
+- Búsqueda web
+- Ortografía
+- NextAI Translator
+
+## Extensiones y fragmentos en línea
+
+- Instala paquetes .bobclipextz o selecciona fragmentos #bobclip en YAML y JavaScript directamente desde tu editor.
+- Selecciona cualquier bloque con #bobclip y conviértelo en un botón con BOBCLIP_TEXT al instante.
+- BobClipScriptRunner.xpc aísla JavaScriptCore, Shell, AppleScript y Atajos fuera de la interfaz principal.
+
+```yaml
+#bobclip
+name: Word Count
+shell script: |
+  echo "$BOBCLIP_TEXT" | wc -w
+after: show-result
+```
+
+## Arquitectura y privacidad
+
+- Arquitectura modular en Swift 6 organizada en BobClipCore, AppShell, SelectionEngine, ExtensionsRuntime, UISystem y PlatformServices.
+- Usa monitores globales NSEvent asíncronos sin bloqueo y libera la captura al instante si se revoca la Accesibilidad.
+- Ejecuta scripts externos (JavaScriptCore, Shell, AppleScript y Atajos) fuera de la interfaz principal mediante BobClipScriptRunner.xpc.
+- Guarda extensiones y datos localmente en ~/Library/Application Support/BobClip/ sin telemetría ni rastreo.
+
+## Preguntas frecuentes
+
+### ¿Qué Mac son compatibles?
+
+macOS 13.5 o posterior en Mac con chip Apple silicon o Intel.
+
+### ¿BobClip es gratis y de código abierto?
+
+Sí. BobClip es gratuito y de código abierto en GitHub, sin suscripciones ni claves.
+
+### ¿Por qué pide permiso de Accesibilidad?
+
+Para leer el texto seleccionado y ejecutar Copiar o Pegar con monitores NSEvent asíncronos que se apagan al instante si revocas el permiso.
+
+### ¿Qué formatos de extensión admite?
+
+Admite paquetes .bobclipextz y fragmentos en línea #bobclip escritos en YAML o JavaScript.
+
+### ¿Por qué macOS muestra un aviso al abrirlo?
+
+Las versiones de GitHub usan firma ad-hoc sin notarización de Apple. [Leer guía de Apple para abrir apps](https://support.apple.com/es-es/102445).
+
+## Idioma
+
+- [English](https://bobclip.skyviiew.com/) · [BobClip product facts](https://bobclip.skyviiew.com/llms.txt) · [BobClip full technical reference](https://bobclip.skyviiew.com/llms-full.txt)
+- [Español](https://bobclip.skyviiew.com/es/) · [Datos del producto BobClip](https://bobclip.skyviiew.com/es/llms.txt) · [Referencia técnica completa de BobClip](https://bobclip.skyviiew.com/es/llms-full.txt)
+- [简体中文](https://bobclip.skyviiew.com/zh-CN/) · [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/llms.txt) · [BobClip 完整技术参考](https://bobclip.skyviiew.com/zh-CN/llms-full.txt)
+- [繁體中文](https://bobclip.skyviiew.com/zh-Hant/) · [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/llms.txt) · [BobClip 完整技術參考](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
+
+## Fuentes
+
+- [Datos del producto BobClip](https://bobclip.skyviiew.com/es/)
+- [Referencia técnica completa de BobClip](https://bobclip.skyviiew.com/es/llms-full.txt)
+- [Documentación](https://github.com/binarrii/BobClip/blob/main/README.es.md)
+- [Descargar BobClip](https://github.com/binarrii/BobClip/releases/latest)
+- [Notas de la versión](https://github.com/binarrii/BobClip/releases)
+- [Ver código en GitHub](https://github.com/binarrii/BobClip)
+- [Informar un problema](https://github.com/binarrii/BobClip/issues)
+- [Leer guía de Apple para abrir apps](https://support.apple.com/es-es/102445)

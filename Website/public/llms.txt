@@ -1,27 +1,32 @@
 # BobClip
 
-> BobClip pops up beside selected text to copy, search, translate, or run custom scripts. Built in Swift 6 with 8 essential actions.
+> BobClip is a free, open-source native macOS text-selection action bar and extensible script runner built with Swift 6 (AppKit, SwiftUI, JavaScriptCore, and CoreData) for macOS 13.5 or later on Apple silicon and Intel Macs. It pops up beside selected text with 8 built-in actions, NextAI Translator, .bobclipextz extensions, inline #bobclip YAML or JavaScript snippets, and out-of-process BobClipScriptRunner.xpc execution.
 
 ## Language
 
-- [English](https://bobclip.skyviiew.com/) · [BobClip product facts](https://bobclip.skyviiew.com/llms.txt)
-- [Español](https://bobclip.skyviiew.com/es/) · [Datos del producto BobClip](https://bobclip.skyviiew.com/es/llms.txt)
-- [简体中文](https://bobclip.skyviiew.com/zh-CN/) · [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/llms.txt)
-- [繁體中文](https://bobclip.skyviiew.com/zh-Hant/) · [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/llms.txt)
+- [English](https://bobclip.skyviiew.com/) · [BobClip product facts](https://bobclip.skyviiew.com/llms.txt) · [BobClip full technical reference](https://bobclip.skyviiew.com/llms-full.txt)
+- [Español](https://bobclip.skyviiew.com/es/) · [Datos del producto BobClip](https://bobclip.skyviiew.com/es/llms.txt) · [Referencia técnica completa de BobClip](https://bobclip.skyviiew.com/es/llms-full.txt)
+- [简体中文](https://bobclip.skyviiew.com/zh-CN/) · [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/llms.txt) · [BobClip 完整技术参考](https://bobclip.skyviiew.com/zh-CN/llms-full.txt)
+- [繁體中文](https://bobclip.skyviiew.com/zh-Hant/) · [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/llms.txt) · [BobClip 完整技術參考](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
 
 ## Key facts
 
-- Version: 0.1.0 (1)
-- macOS 13.5 or later on Apple silicon and Intel.
-- Yes. BobClip is free and open source on GitHub.
-- Accessibility reads text bounds and runs Copy or Paste safely.
-- Installs .bobclipextz bundles and inline #bobclip snippets.
+- Version: 0.1.0 (build 1)
+- Native floating text-selection popup bar across macOS apps supporting double-click, drag, Shift+click, press-and-hold, and browser address bar triggers.
+- 8 built-in actions (Copy with Shift for plain text, Cut, Paste, Dictionary Lookup, Open Link, Reveal in Finder, Web Search, Check Spelling) plus bundled NextAI Translator.
+- Custom extensions via .bobclipextz bundles and inline #bobclip YAML or JavaScript snippets reading BOBCLIP_TEXT.
+- Out-of-process script isolation via BobClipScriptRunner.xpc (com.bobclip.app.script-runner) for JavaScriptCore, Shell scripts, AppleScript, and macOS Shortcuts.
+- Pure asynchronous non-blocking NSEvent global event monitoring with immediate teardown if Accessibility permission is revoked.
+- Per-application exclusions, browser URL/domain rules, customizable themes (Auto, Light, Dark) and bar sizes (22–38 pt), and 4 UI languages (English, Español, 简体中文, 繁體中文).
+- GitHub releases use ad-hoc signing without Apple notarization.
 
 ## Sources
 
 - [BobClip product facts](https://bobclip.skyviiew.com/)
+- [BobClip full technical reference](https://bobclip.skyviiew.com/llms-full.txt)
 - [Documentation](https://github.com/binarrii/BobClip/blob/main/README.md)
-- [Release notes](https://github.com/binarrii/BobClip/releases)
 - [Download BobClip](https://github.com/binarrii/BobClip/releases/latest)
+- [Release notes](https://github.com/binarrii/BobClip/releases)
+- [View source on GitHub](https://github.com/binarrii/BobClip)
 - [Report an issue](https://github.com/binarrii/BobClip/issues)
 - [Read Apple’s app-opening guidance](https://support.apple.com/en-us/102445)

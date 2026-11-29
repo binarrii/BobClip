@@ -1,0 +1,20 @@
+{
+  "name": "BobClip",
+  "short_name": "BobClip",
+  "description": "免費開源的 macOS 原生劃詞操作列與擴充執行引擎，基於 Swift 6 打造。",
+  "lang": "zh-Hant",
+  "dir": "ltr",
+  "start_url": "/zh-Hant/",
+  "scope": "/zh-Hant/",
+  "display": "standalone",
+  "background_color": "#161c1a",
+  "theme_color": "#161c1a",
+  "icons": [
+    {
+      "src": "/media/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

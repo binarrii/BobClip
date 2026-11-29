@@ -1,27 +1,32 @@
 # BobClip
 
-> BobClip 在选中文本上方自动弹出，完成复制、搜索、翻译或自定义脚本执行。原生 Swift 6 编写，开箱自带 8 项核心操作。
+> BobClip 是面向 macOS 13.5 及更高版本（兼容 Apple 芯片与 Intel）打造的原生活动划词操作栏与扩展脚本运行器，基于 Swift 6（AppKit、SwiftUI、JavaScriptCore 与 CoreData）开发并在 GitHub 免费开源。支持 8 项核心操作、NextAI 翻译、.bobclipextz 扩展包、#bobclip 内联代码片段以及基于 BobClipScriptRunner.xpc 的独立进程隔离执行。
 
 ## 语言
 
-- [English](https://bobclip.skyviiew.com/) · [BobClip product facts](https://bobclip.skyviiew.com/llms.txt)
-- [Español](https://bobclip.skyviiew.com/es/) · [Datos del producto BobClip](https://bobclip.skyviiew.com/es/llms.txt)
-- [简体中文](https://bobclip.skyviiew.com/zh-CN/) · [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/llms.txt)
-- [繁體中文](https://bobclip.skyviiew.com/zh-Hant/) · [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/llms.txt)
+- [English](https://bobclip.skyviiew.com/) · [BobClip product facts](https://bobclip.skyviiew.com/llms.txt) · [BobClip full technical reference](https://bobclip.skyviiew.com/llms-full.txt)
+- [Español](https://bobclip.skyviiew.com/es/) · [Datos del producto BobClip](https://bobclip.skyviiew.com/es/llms.txt) · [Referencia técnica completa de BobClip](https://bobclip.skyviiew.com/es/llms-full.txt)
+- [简体中文](https://bobclip.skyviiew.com/zh-CN/) · [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/llms.txt) · [BobClip 完整技术参考](https://bobclip.skyviiew.com/zh-CN/llms-full.txt)
+- [繁體中文](https://bobclip.skyviiew.com/zh-Hant/) · [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/llms.txt) · [BobClip 完整技術參考](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
 
 ## 核心特性
 
-- 版本：0.1.0 (1)
-- 兼容 Apple 芯片及 Intel 处理器，运行 macOS 13.5 或更高版本。
-- 是的，BobClip 完全免费并在 GitHub 开源发布，无需订阅或激活码。
-- 用于读取选区位置与触发复制粘贴。BobClip 优先使用纯异步非阻塞 NSEvent 监听，在关闭权限时即时清理而不冻结系统。
-- 支持 .bobclipextz 扩展包及 #bobclip 内联 YAML/JavaScript 代码片段。
+- 版本：0.1.0 (build 1)
+- 全系统原生划词悬浮操作栏，支持双击选词、拖拽选中、Shift+点击、长按选区及浏览器地址栏触发。
+- 开箱内置 8 项核心操作（复制 / 按住 Shift 纯文本复制、剪切、粘贴、词典查询、打开链接、在访达中显示、网页搜索、拼写检查）及 NextAI 翻译扩展。
+- 支持 .bobclipextz 扩展包与 #bobclip 内联 YAML/JavaScript 代码片段，通过 BOBCLIP_TEXT 环境变量读取选中文本。
+- 通过 BobClipScriptRunner.xpc (com.bobclip.app.script-runner) 独立 XPC 进程隔离执行 JavaScriptCore、Shell、AppleScript 与快捷指令。
+- 采用纯异步非阻塞 NSEvent 全局事件监听架构，在撤销辅助功能权限瞬间自动释放监控端口而不冻结桌面。
+- 支持按应用排除、浏览器域名条件规则、浅色/深色主题与尺寸调节（22–38 pt），并原生提供简体中文、繁體中文、English 与 Español 界面。
+- GitHub 发布版使用本地临时签名（ad-hoc），尚未经过 Apple 公证。
 
 ## 相关链接
 
 - [BobClip 产品信息](https://bobclip.skyviiew.com/zh-CN/)
+- [BobClip 完整技术参考](https://bobclip.skyviiew.com/zh-CN/llms-full.txt)
 - [使用文档](https://github.com/binarrii/BobClip/blob/main/README.zh-Hans.md)
-- [更新说明](https://github.com/binarrii/BobClip/releases)
 - [下载 BobClip](https://github.com/binarrii/BobClip/releases/latest)
+- [更新说明](https://github.com/binarrii/BobClip/releases)
+- [查看 GitHub 源码](https://github.com/binarrii/BobClip)
 - [反馈问题](https://github.com/binarrii/BobClip/issues)
 - [查看 Apple 官方应用打开指南](https://support.apple.com/zh-cn/102445)

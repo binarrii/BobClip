@@ -10,6 +10,7 @@ const origin = 'https://bobclip.skyviiew.com';
 const repo = 'https://github.com/binarrii/BobClip';
 const version = '0.1.0';
 const build = 1;
+const lastModified = '2026-11-29';
 const release = `${repo}/releases`;
 const download = `${repo}/releases/latest`;
 const appIcon = `${origin}/media/app-icon.png`;
@@ -140,6 +141,12 @@ function seoHead(m) {
   const sharePath = fs.existsSync(path.join(publicDir, m.path.slice(1), 'share.jpg')) ? `${url}share.jpg` : appIcon;
   const isCard = sharePath.endsWith('share.jpg');
   const sourceLinks = links(m);
+  const breadcrumbItems = m.path === '/'
+    ? [{ '@type': 'ListItem', position: 1, name: 'BobClip', item: `${origin}/` }]
+    : [
+        { '@type': 'ListItem', position: 1, name: 'BobClip', item: `${origin}/` },
+        { '@type': 'ListItem', position: 2, name: m.name, item: url },
+      ];
   const faq = ['compat', 'free', 'perm', 'ext', 'warning'].map(key => ({
     '@type': 'Question',
     name: m[`faq_${key}_question`],
@@ -154,7 +161,44 @@ function seoHead(m) {
   const graph = {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'WebSite', '@id': `${origin}/#website`, url: `${origin}/`, name: 'BobClip', inLanguage: languageTags },
+      {
+        '@type': 'Organization',
+        '@id': `${origin}/#organization`,
+        name: 'Skyviiew',
+        url: `${origin}/`,
+        logo: {
+          '@type': 'ImageObject',
+          '@id': `${origin}/#logo`,
+          url: appIcon,
+          contentUrl: appIcon,
+          width: 512,
+          height: 512,
+        },
+        sameAs: ['https://github.com/binarrii', repo],
+      },
+      {
+        '@type': 'WebSite',
+        '@id': `${origin}/#website`,
+        url: `${origin}/`,
+        name: 'BobClip',
+        publisher: { '@id': `${origin}/#organization` },
+        inLanguage: languageTags,
+      },
+      {
+        '@type': 'ImageObject',
+        '@id': `${url}#primaryimage`,
+        url: sharePath,
+        contentUrl: sharePath,
+        width: isCard ? 1440 : 512,
+        height: isCard ? 900 : 512,
+        caption: m.hero_art_aria,
+        inLanguage: m.lang,
+      },
+      {
+        '@type': 'BreadcrumbList',
+        '@id': `${url}#breadcrumb`,
+        itemListElement: breadcrumbItems,
+      },
       {
         '@type': 'WebPage',
         '@id': `${url}#webpage`,
@@ -162,9 +206,17 @@ function seoHead(m) {
         name: m.meta_title,
         description: m.meta_description,
         isPartOf: { '@id': `${origin}/#website` },
+        about: { '@id': `${origin}/#app` },
         mainEntity: { '@id': `${origin}/#app` },
+        publisher: { '@id': `${origin}/#organization` },
+        primaryImageOfPage: { '@id': `${url}#primaryimage` },
+        breadcrumb: { '@id': `${url}#breadcrumb` },
         inLanguage: m.lang,
-        primaryImageOfPage: sharePath,
+        dateModified: lastModified,
+        speakable: {
+          '@type': 'SpeakableSpecification',
+          cssSelector: ['h1', '.hero__lead', '#questions .faq__item'],
+        },
       },
       {
         '@type': 'SoftwareApplication',
@@ -173,17 +225,47 @@ function seoHead(m) {
         url,
         description: m.app_description,
         applicationCategory: 'UtilitiesApplication',
+        applicationSubCategory: 'Productivity',
         operatingSystem: 'macOS 13.5+',
-        softwareVersion: version,
+        softwareRequirements: 'macOS 13.5 or later',
         processorRequirements: 'Apple silicon, Intel',
+        softwareVersion: version,
         downloadUrl: download,
+        installUrl: download,
         releaseNotes: release,
         isAccessibleForFree: true,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+          availability: 'https://schema.org/InStock',
+          url: download,
+        },
+        featureList: m.geo_features,
         image: appIcon,
+        screenshot: sharePath,
+        author: { '@id': `${origin}/#organization` },
+        publisher: { '@id': `${origin}/#organization` },
         sameAs: repo,
         inLanguage: languageTags,
       },
-      { '@type': 'FAQPage', '@id': `${url}#questions`, isPartOf: { '@id': `${url}#webpage` }, inLanguage: m.lang, mainEntity: faq },
+      {
+        '@type': 'SoftwareSourceCode',
+        '@id': `${origin}/#source`,
+        name: 'BobClip',
+        codeRepository: repo,
+        programmingLanguage: 'Swift 6',
+        runtimePlatform: 'macOS 13.5+',
+        targetProduct: { '@id': `${origin}/#app` },
+        author: { '@id': `${origin}/#organization` },
+      },
+      {
+        '@type': 'FAQPage',
+        '@id': `${url}#questions`,
+        isPartOf: { '@id': `${url}#webpage` },
+        inLanguage: m.lang,
+        mainEntity: faq,
+      },
     ],
   };
 
@@ -191,48 +273,183 @@ function seoHead(m) {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${escape(m.meta_title)}</title>
 <meta name="description" content="${escape(m.meta_description)}">
+<meta name="keywords" content="${escape(m.keywords)}">
+<meta name="author" content="Skyviiew">
+<meta name="application-name" content="BobClip">
+<meta name="apple-mobile-web-app-title" content="BobClip">
+<meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#161c1a">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+<meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <link rel="canonical" href="${url}">
 ${locales.map(item => `<link rel="alternate" hreflang="${item.lang}" href="${origin + item.path}">`).join('\n')}
 <link rel="alternate" hreflang="x-default" href="${origin}/">
 <link rel="alternate" type="text/plain" href="${url}llms.txt" title="${escape(m.facts_label)}">
+<link rel="alternate" type="text/markdown" href="${url}llms-full.txt" title="${escape(m.full_facts_label)}">
+<link rel="manifest" href="${m.path}site.webmanifest">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="BobClip">
 <meta property="og:url" content="${url}">
 <meta property="og:title" content="${escape(m.meta_title)}">
 <meta property="og:description" content="${escape(m.og_description)}">
 <meta property="og:locale" content="${m.og}">
 ${locales.filter(item => item.id !== m.id).map(item => `<meta property="og:locale:alternate" content="${item.og}">`).join('\n')}
 <meta property="og:image" content="${sharePath}">
+<meta property="og:image:type" content="${isCard ? 'image/jpeg' : 'image/png'}">
+<meta property="og:image:width" content="${isCard ? '1440' : '512'}">
+<meta property="og:image:height" content="${isCard ? '900' : '512'}">
 <meta property="og:image:alt" content="${escape(isCard ? m.hero_title : 'BobClip')}">
 <meta name="twitter:card" content="${isCard ? 'summary_large_image' : 'summary'}">
 <meta name="twitter:title" content="${escape(m.meta_title)}">
 <meta name="twitter:description" content="${escape(m.og_description)}">
 <meta name="twitter:image" content="${sharePath}">
+<meta name="twitter:image:alt" content="${escape(isCard ? m.hero_title : 'BobClip')}">
 <link rel="icon" type="image/png" href="/media/app-icon.png">
 <link rel="apple-touch-icon" href="/media/app-icon.png">
 <script type="application/ld+json">${json(graph)}</script>`;
 }
 
-function geoText(m) {
+function geoSources(m) {
   const sourceLinks = links(m);
-  const editions = catalogs.map(item => `- [${item.name}](${origin + item.path}) · [${item.facts_label}](${origin + item.path}llms.txt)`);
-  const facts = [
-    m.about_version,
-    m.faq_compat_answer,
-    m.faq_free_answer,
-    m.faq_perm_answer,
-    m.faq_ext_answer,
-  ];
-  const sources = [
-    [m.facts_label, origin + m.path],
+  const url = origin + m.path;
+  return [
+    [m.facts_label, url],
+    [m.full_facts_label, `${url}llms-full.txt`],
     [m.documentation, sourceLinks.documentation],
-    [m.release_notes, release],
     [m.download, download],
+    [m.release_notes, release],
+    [m.source, repo],
     [m.issue, `${repo}/issues`],
     [m.apple_guidance, sourceLinks.apple],
   ];
-  return `# BobClip\n\n> ${m.hero_lead}\n\n## ${m.language}\n\n${editions.join('\n')}\n\n## ${m.facts_heading}\n\n${facts.map(f => `- ${f}`).join('\n')}\n\n## ${m.sources_heading}\n\n${sources.map(([label, href]) => `- [${label}](${href})`).join('\n')}\n`;
+}
+
+function geoEditions() {
+  return catalogs.map(
+    item => `- [${item.name}](${origin + item.path}) · [${item.facts_label}](${origin + item.path}llms.txt) · [${item.full_facts_label}](${origin + item.path}llms-full.txt)`,
+  );
+}
+
+function geoText(m) {
+  const facts = [
+    m.geo_specs[0],
+    ...m.geo_features,
+    m.faq_warning_answer,
+  ];
+  return [
+    '# BobClip',
+    '',
+    `> ${m.geo_summary}`,
+    '',
+    `## ${m.language}`,
+    '',
+    ...geoEditions(),
+    '',
+    `## ${m.facts_heading}`,
+    '',
+    ...facts.map(f => `- ${f}`),
+    '',
+    `## ${m.sources_heading}`,
+    '',
+    ...geoSources(m).map(([label, href]) => `- [${label}](${href})`),
+    '',
+  ].join('\n');
+}
+
+function geoFullText(m) {
+  const actions = [
+    m.action_copy,
+    m.action_cut,
+    m.action_paste,
+    m.action_lookup,
+    m.action_open,
+    m.action_reveal,
+    m.action_search,
+    m.action_spelling,
+    m.action_translator,
+  ];
+  const sourceLinks = links(m);
+  const faqPairs = [
+    [m.faq_compat_question, m.faq_compat_answer],
+    [m.faq_free_question, m.faq_free_answer],
+    [m.faq_perm_question, m.faq_perm_answer],
+    [m.faq_ext_question, m.faq_ext_answer],
+    [m.faq_warning_question, `${m.faq_warning_answer} [${m.apple_guidance}](${sourceLinks.apple})${m.sentence_end}`],
+  ];
+  return [
+    `# BobClip — ${m.full_facts_label}`,
+    '',
+    `> ${m.geo_summary}`,
+    '',
+    `## ${m.geo_specs_heading}`,
+    '',
+    ...m.geo_specs.map(spec => `- ${spec}`),
+    '',
+    `## ${m.facts_heading}`,
+    '',
+    ...m.geo_features.map(feature => `- ${feature}`),
+    '',
+    `## ${m.geo_actions_heading}`,
+    '',
+    ...actions.map(action => `- ${action}`),
+    '',
+    `## ${m.geo_extensions_heading}`,
+    '',
+    `- ${m.extensions_lead}`,
+    `- ${m.card_snippet_body}`,
+    `- ${m.card_xpc_body}`,
+    '',
+    '```yaml',
+    '#bobclip',
+    'name: Word Count',
+    'shell script: |',
+    '  echo "$BOBCLIP_TEXT" | wc -w',
+    'after: show-result',
+    '```',
+    '',
+    `## ${m.geo_architecture_heading}`,
+    '',
+    ...m.geo_architecture.map(item => `- ${item}`),
+    '',
+    `## ${m.geo_faq_heading}`,
+    '',
+    ...faqPairs.flatMap(([q, a]) => [`### ${q}`, '', a, '']),
+    `## ${m.language}`,
+    '',
+    ...geoEditions(),
+    '',
+    `## ${m.sources_heading}`,
+    '',
+    ...geoSources(m).map(([label, href]) => `- [${label}](${href})`),
+    '',
+  ].join('\n');
+}
+
+function webManifest(m) {
+  return JSON.stringify(
+    {
+      name: 'BobClip',
+      short_name: 'BobClip',
+      description: m.app_description,
+      lang: m.lang,
+      dir: m.dir,
+      start_url: m.path,
+      scope: m.path,
+      display: 'standalone',
+      background_color: '#161c1a',
+      theme_color: '#161c1a',
+      icons: [
+        {
+          src: '/media/app-icon.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any',
+        },
+      ],
+    },
+    null,
+    2,
+  ) + '\n';
 }
 
 function languagePicker(m) {
@@ -295,18 +512,64 @@ for (const m of catalogs) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'index.html'), html);
   fs.writeFileSync(path.join(dir, 'llms.txt'), geoText(enriched));
+  fs.writeFileSync(path.join(dir, 'llms-full.txt'), geoFullText(enriched));
+  fs.writeFileSync(path.join(dir, 'site.webmanifest'), webManifest(enriched));
   console.log(`Built ${m.id} (${version} build ${build}): ${m.path}`);
 }
 
 const alternates = [...locales, { lang: 'x-default', path: '/' }]
   .map(m => `    <xhtml:link rel="alternate" hreflang="${m.lang}" href="${origin + m.path}"/>`)
   .join('\n');
+const sitemapUrls = catalogs.map(m => {
+  const pageUrl = origin + m.path;
+  const sharePath = fs.existsSync(path.join(publicDir, m.path.slice(1), 'share.jpg')) ? `${pageUrl}share.jpg` : appIcon;
+  return `  <url>
+    <loc>${pageUrl}</loc>
+    <lastmod>${lastModified}</lastmod>
+    <image:image>
+      <image:loc>${sharePath}</image:loc>
+      <image:title>${escape(m.meta_title)}</image:title>
+      <image:caption>${escape(m.hero_art_aria)}</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>${appIcon}</image:loc>
+      <image:title>BobClip</image:title>
+    </image:image>
+${alternates}
+  </url>`;
+}).join('\n');
 fs.writeFileSync(
   path.join(publicDir, 'sitemap.xml'),
-  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${locales.map(m => `  <url>\n    <loc>${origin + m.path}</loc>\n${alternates}\n  </url>`).join('\n')}\n</urlset>\n`,
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${sitemapUrls}\n</urlset>\n`,
 );
 const headerBase = fs.readFileSync(path.join(project, 'templates/headers.txt'), 'utf8').trimEnd();
 const localizedHeaders = locales
-  .map(m => `${m.path}\n  Content-Language: ${m.lang}\n\n${m.path}llms.txt\n  Content-Language: ${m.lang}\n  Content-Type: text/plain; charset=utf-8`)
+  .map(m => {
+    const pageUrl = origin + m.path;
+    return [
+      `${m.path}`,
+      `  Content-Language: ${m.lang}`,
+      `  Cache-Control: public, max-age=0, must-revalidate`,
+      `  X-Robots-Tag: index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1`,
+      `  Link: <${pageUrl}llms.txt>; rel="alternate"; type="text/plain", <${pageUrl}llms-full.txt>; rel="service-doc"; type="text/plain"`,
+      '',
+      `${m.path}llms.txt`,
+      `  Content-Language: ${m.lang}`,
+      `  Content-Type: text/plain; charset=utf-8`,
+      `  Cache-Control: public, max-age=3600`,
+      `  X-Robots-Tag: index, follow`,
+      '',
+      `${m.path}llms-full.txt`,
+      `  Content-Language: ${m.lang}`,
+      `  Content-Type: text/plain; charset=utf-8`,
+      `  Cache-Control: public, max-age=3600`,
+      `  X-Robots-Tag: index, follow`,
+      '',
+      `${m.path}site.webmanifest`,
+      `  Content-Language: ${m.lang}`,
+      `  Content-Type: application/manifest+json; charset=utf-8`,
+      `  Cache-Control: public, max-age=86400`,
+    ].join('\n');
+  })
   .join('\n\n');
 fs.writeFileSync(path.join(publicDir, '_headers'), `${headerBase}\n\n${localizedHeaders}\n`);

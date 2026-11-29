@@ -126,5 +126,36 @@
   "legal_copy": "© 2026 Skyviiew · BobClip",
   "language": "语言",
   "facts_heading": "核心特性",
-  "sources_heading": "相关链接"
+  "sources_heading": "相关链接",
+  "full_facts_label": "BobClip 完整技术参考",
+  "keywords": "BobClip, macOS 划词工具, Mac 选中文本操作栏, Swift 6 效率工具, #bobclip 代码片段, .bobclipextz 扩展, XPC 脚本运行器, NextAI 翻译",
+  "geo_summary": "BobClip 是面向 macOS 13.5 及更高版本（兼容 Apple 芯片与 Intel）打造的原生活动划词操作栏与扩展脚本运行器，基于 Swift 6（AppKit、SwiftUI、JavaScriptCore 与 CoreData）开发并在 GitHub 免费开源。支持 8 项核心操作、NextAI 翻译、.bobclipextz 扩展包、#bobclip 内联代码片段以及基于 BobClipScriptRunner.xpc 的独立进程隔离执行。",
+  "geo_features": [
+    "全系统原生划词悬浮操作栏，支持双击选词、拖拽选中、Shift+点击、长按选区及浏览器地址栏触发。",
+    "开箱内置 8 项核心操作（复制 / 按住 Shift 纯文本复制、剪切、粘贴、词典查询、打开链接、在访达中显示、网页搜索、拼写检查）及 NextAI 翻译扩展。",
+    "支持 .bobclipextz 扩展包与 #bobclip 内联 YAML/JavaScript 代码片段，通过 BOBCLIP_TEXT 环境变量读取选中文本。",
+    "通过 BobClipScriptRunner.xpc (com.bobclip.app.script-runner) 独立 XPC 进程隔离执行 JavaScriptCore、Shell、AppleScript 与快捷指令。",
+    "采用纯异步非阻塞 NSEvent 全局事件监听架构，在撤销辅助功能权限瞬间自动释放监控端口而不冻结桌面。",
+    "支持按应用排除、浏览器域名条件规则、浅色/深色主题与尺寸调节（22–38 pt），并原生提供简体中文、繁體中文、English 与 Español 界面。"
+  ],
+  "geo_specs_heading": "技术规格",
+  "geo_actions_heading": "内置操作列表",
+  "geo_extensions_heading": "扩展机制与内联片段",
+  "geo_architecture_heading": "模块架构与隐私模型",
+  "geo_faq_heading": "常见问题解答",
+  "geo_specs": [
+    "版本：0.1.0 (build 1)",
+    "Bundle Identifier：com.bobclip.app",
+    "XPC 服务：com.bobclip.app.script-runner (BobClipScriptRunner.xpc)",
+    "事件监听辅助进程：BobClipEventMonitor",
+    "URL Scheme：bobclip://",
+    "系统要求：macOS 13.5 或更高版本（Apple Silicon 与 Intel）",
+    "技术栈：Swift 6, AppKit, SwiftUI, JavaScriptCore, CoreData"
+  ],
+  "geo_architecture": [
+    "基于 BobClipCore 共享协议与模型解耦为 AppShell、SelectionEngine、ExtensionsRuntime、UISystem 与 PlatformServices 模块。",
+    "优先使用纯异步 NSEvent 全局监听，在辅助功能失权分支中即时销毁监听端口，避免阻塞系统输入事件流。",
+    "所有外部脚本（JavaScriptCore、Shell、AppleScript、快捷指令）均在独立的 BobClipScriptRunner.xpc 进程中执行。",
+    "扩展包与用户配置全部本地存储于 ~/Library/Application Support/BobClip/，零遥测与追踪收集。"
+  ]
 }
