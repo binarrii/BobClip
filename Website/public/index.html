@@ -49,6 +49,7 @@
 <script src="/language.js" data-routes="{&quot;en&quot;:&quot;/&quot;,&quot;es&quot;:&quot;/es/&quot;,&quot;zh-CN&quot;:&quot;/zh-CN/&quot;,&quot;zh-Hant&quot;:&quot;/zh-Hant/&quot;}"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://storage.ko-fi.com">
 <link href="https://fonts.googleapis.com/css2?family=Epilogue:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/system.css">
 <link rel="stylesheet" href="/assets/ui/cards.css">
@@ -416,6 +417,7 @@
           <ul>
             <li><a href="https://github.com/binarrii/BobClip/releases">Release notes</a></li>
             <li><a href="https://github.com/binarrii/BobClip">GitHub</a></li>
+            <li><a href="https://ko-fi.com/angelasimmons">Support me</a></li>
           </ul>
         </div>
       </div>
@@ -426,11 +428,12 @@
     </div>
   </div>
 </footer>
-<script id="site-i18n" type="application/json">{"locale":"en","readyChip":"Ready","samples":{"prose":{"prefix":"Release notes:","text":"BobClip runs on macOS 13.5+ with pure async NSEvent monitors.","readyTitle":"Pasteboard ready","steps":["Selected text captured in 4 ms","Action ran via Swift 6 core","Non-blocking NSEvent active"]},"url":{"prefix":"Project URL:","text":"https://bobclip.skyviiew.com/","readyTitle":"Link detected","steps":["Valid URL ready for NSWorkspace","Browser domain filter rules apply","One-click Open Link enabled"]},"snippet":{"prefix":"Inline YAML:","text":"#bobclip name: Trim -> echo \"$BOBCLIP_TEXT\"","readyTitle":"#bobclip snippet ready","steps":["Header #bobclip parsed inline","BOBCLIP_TEXT variable bound","Dispatched to BobClipScriptRunner.xpc"]}},"heroActions":{"copy":{"title":"Copy Selection","chip":"Copied","step1":"Captured {sample} selection to pasteboard","step2":"Handled natively in Swift 6 core","step3":"Zero input blocking on revoke"},"plain":{"title":"Plain Text Copy","chip":"Plain UTF-8","step1":"Stripped rich styling from {sample}","step2":"Wrote clean UTF-8 string","step3":"Ready for code editors and terminals"},"search":{"title":"Web Search","chip":"Browser","step1":"Encoded {sample} search query","step2":"Launched default macOS browser","step3":"No background webviews spawned"},"lookup":{"title":"Dictionary Lookup","chip":"macOS","step1":"Opened system Dictionary popover","step2":"Preserved active window focus","step3":"Powered by local macOS APIs"},"open":{"title":"Open Link","chip":"URL","step1":"Verified http/https URL target","step2":"Forwarded to NSWorkspace.shared","step3":"Respects browser rule settings"},"translate":{"title":"NextAI Translator","chip":"XPC Extension","step1":"Sent payload to BobClipScriptRunner.xpc","step2":"Executed safely in JavaScriptCore","step3":"Result ready to inspect or copy"}},"actionLabels":{"copy":"Copy","cut":"Cut","paste":"Paste","lookup":"Dictionary","open":"Open Link","reveal":"Reveal in Finder","search":"Web Search","translator":"Translate"}}</script>
+<script id="site-i18n" type="application/json">{"locale":"en","readyChip":"Ready","samples":{"prose":{"prefix":"Release notes:","text":"BobClip runs on macOS 13.5+ with pure async NSEvent monitors.","readyTitle":"Pasteboard ready","steps":["Selected text captured in 4 ms","Action ran via Swift 6 core","Non-blocking NSEvent active"]},"url":{"prefix":"Project URL:","text":"https://bobclip.skyviiew.com/","readyTitle":"Link detected","steps":["Valid URL ready for NSWorkspace","Browser domain filter rules apply","One-click Open Link enabled"]},"snippet":{"prefix":"Inline YAML:","text":"#bobclip name: Trim -> echo \"$BOBCLIP_TEXT\"","readyTitle":"#bobclip snippet ready","steps":["Header #bobclip parsed inline","BOBCLIP_TEXT variable bound","Dispatched to BobClipScriptRunner.xpc"]}},"heroActions":{"copy":{"title":"Copy Selection","chip":"Copied","step1":"Captured {sample} selection to pasteboard","step2":"Handled natively in Swift 6 core","step3":"Zero input blocking on revoke"},"plain":{"title":"Plain Text Copy","chip":"Plain UTF-8","step1":"Stripped rich styling from {sample}","step2":"Wrote clean UTF-8 string","step3":"Ready for code editors and terminals"},"search":{"title":"Web Search","chip":"Browser","step1":"Encoded {sample} search query","step2":"Launched default macOS browser","step3":"No background webviews spawned"},"lookup":{"title":"Dictionary Lookup","chip":"macOS","step1":"Opened system Dictionary popover","step2":"Preserved active window focus","step3":"Powered by local macOS APIs"},"open":{"title":"Open Link","chip":"URL","step1":"Verified http/https URL target","step2":"Forwarded to NSWorkspace.shared","step3":"Respects browser rule settings"},"translate":{"title":"NextAI Translator","chip":"XPC Extension","step1":"Sent payload to BobClipScriptRunner.xpc","step2":"Executed safely in JavaScriptCore","step3":"Result ready to inspect or copy"}},"actionLabels":{"copy":"Copy","cut":"Cut","paste":"Paste","lookup":"Dictionary","open":"Open Link","reveal":"Reveal in Finder","search":"Web Search","translator":"Translate"},"kofi":{"handle":"angelasimmons","label":"Support me","background":"#9fc7b8","textColor":"#161c1a"}}</script>
 <script type="module" src="/assets/system.js"></script>
 <script type="module" src="/assets/motion/motion.js"></script>
 <script type="module" src="/assets/layout/layout.js"></script>
 <script type="module" src="/assets/diagrams/mount.js"></script>
 <script type="module" src="/site.js"></script>
+<script type="module" src="/kofi.js" fetchpriority="low"></script>
 </body>
 </html>

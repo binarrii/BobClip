@@ -27,6 +27,10 @@ Pre-rendered static routes match BobClip's four in-app display languages:
 - `/zh-CN/` — 简体中文 (`zh-Hans` / `zh-CN`) · [llms.txt](https://bobclip.skyviiew.com/zh-CN/llms.txt) · [llms-full.txt](https://bobclip.skyviiew.com/zh-CN/llms-full.txt)
 - `/zh-Hant/` — 繁體中文 (`zh-HK` / `zh-Hant`) · [llms.txt](https://bobclip.skyviiew.com/zh-Hant/llms.txt) · [llms-full.txt](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
 
+## Ko-fi
+
+The official Ko-fi floating tip widget (`angelasimmons`) is configured in `scripts/build.mjs` and loaded on idle by `public/kofi.js` from `storage.ko-fi.com`, using `#9fc7b8` background and `#161c1a` ink to match the `green-black-bone` palette. Its localized button label comes from each locale's `support_me` string, and the `Project` footer column plus `llms.txt` / `llms-full.txt` expose a direct `https://ko-fi.com/angelasimmons` fallback link if JavaScript is disabled or the CDN is blocked.
+
 ## Commands
 
 ```bash

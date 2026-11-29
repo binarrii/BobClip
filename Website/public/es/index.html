@@ -49,6 +49,7 @@
 <script src="/language.js" data-routes="{&quot;en&quot;:&quot;/&quot;,&quot;es&quot;:&quot;/es/&quot;,&quot;zh-CN&quot;:&quot;/zh-CN/&quot;,&quot;zh-Hant&quot;:&quot;/zh-Hant/&quot;}"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://storage.ko-fi.com">
 <link href="https://fonts.googleapis.com/css2?family=Epilogue:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/system.css">
 <link rel="stylesheet" href="/assets/ui/cards.css">
@@ -416,6 +417,7 @@
           <ul>
             <li><a href="https://github.com/binarrii/BobClip/releases">Notas de la versión</a></li>
             <li><a href="https://github.com/binarrii/BobClip">GitHub</a></li>
+            <li><a href="https://ko-fi.com/angelasimmons">Apóyame</a></li>
           </ul>
         </div>
       </div>
@@ -426,11 +428,12 @@
     </div>
   </div>
 </footer>
-<script id="site-i18n" type="application/json">{"locale":"es","readyChip":"Listo","samples":{"prose":{"prefix":"Notas de lanzamiento:","text":"BobClip funciona en macOS 13.5+ con monitores NSEvent asíncronos.","readyTitle":"Portapapeles actualizado","steps":["Selección capturada en 4 ms","Ejecución en núcleo Swift 6","Monitor NSEvent sin bloqueo"]},"url":{"prefix":"Documentación:","text":"https://bobclip.skyviiew.com/es/","readyTitle":"Enlace detectado","steps":["URL válida para Safari o Chrome","Modo de regla por navegador listo","Copia directa al portapapeles"]},"snippet":{"prefix":"Fragmento YAML:","text":"#bobclip name: Trim -> echo \"$BOBCLIP_TEXT\"","readyTitle":"Fragmento #bobclip válido","steps":["Encabezado #bobclip detectado","Variable BOBCLIP_TEXT asignada","Listo para BobClipScriptRunner.xpc"]}},"heroActions":{"copy":{"title":"Copiar selección","chip":"Portapapeles","step1":"Texto copiado ({sample}) sin formato extra","step2":"NSPasteboard actualizado en Swift 6","step3":"Sin bloquear la entrada del sistema"},"plain":{"title":"Copiar texto plano","chip":"Plano","step1":"Estilos RTF eliminados ({sample})","step2":"Solo UTF-8 escrito al portapapeles","step3":"Listo para pegar limpio"},"search":{"title":"Búsqueda web","chip":"Navegador","step1":"Consulta preparada desde {sample}","step2":"Apertura en navegador predeterminado","step3":"URL codificada con seguridad"},"lookup":{"title":"Diccionario macOS","chip":"Definición","step1":"Consulta nativa en panel Dictionary","step2":"Ventana sin robo de foco","step3":"Motor macOS 13.5+ nativo"},"open":{"title":"Abrir enlace","chip":"URL","step1":"Esquema http/https verificado","step2":"Envío a NSWorkspace.shared","step3":"Sin procesos hijos pendientes"},"translate":{"title":"NextAI Translator","chip":"Extensión","step1":"Texto enviado a BobClipScriptRunner.xpc","step2":"Salida formateada bajo selección","step3":"Copia con un clic disponible"}},"actionLabels":{"copy":"Copiar","cut":"Cortar","paste":"Pegar","lookup":"Diccionario","open":"Abrir enlace","reveal":"Mostrar en Finder","search":"Buscar","translator":"Traducir"}}</script>
+<script id="site-i18n" type="application/json">{"locale":"es","readyChip":"Listo","samples":{"prose":{"prefix":"Notas de lanzamiento:","text":"BobClip funciona en macOS 13.5+ con monitores NSEvent asíncronos.","readyTitle":"Portapapeles actualizado","steps":["Selección capturada en 4 ms","Ejecución en núcleo Swift 6","Monitor NSEvent sin bloqueo"]},"url":{"prefix":"Documentación:","text":"https://bobclip.skyviiew.com/es/","readyTitle":"Enlace detectado","steps":["URL válida para Safari o Chrome","Modo de regla por navegador listo","Copia directa al portapapeles"]},"snippet":{"prefix":"Fragmento YAML:","text":"#bobclip name: Trim -> echo \"$BOBCLIP_TEXT\"","readyTitle":"Fragmento #bobclip válido","steps":["Encabezado #bobclip detectado","Variable BOBCLIP_TEXT asignada","Listo para BobClipScriptRunner.xpc"]}},"heroActions":{"copy":{"title":"Copiar selección","chip":"Portapapeles","step1":"Texto copiado ({sample}) sin formato extra","step2":"NSPasteboard actualizado en Swift 6","step3":"Sin bloquear la entrada del sistema"},"plain":{"title":"Copiar texto plano","chip":"Plano","step1":"Estilos RTF eliminados ({sample})","step2":"Solo UTF-8 escrito al portapapeles","step3":"Listo para pegar limpio"},"search":{"title":"Búsqueda web","chip":"Navegador","step1":"Consulta preparada desde {sample}","step2":"Apertura en navegador predeterminado","step3":"URL codificada con seguridad"},"lookup":{"title":"Diccionario macOS","chip":"Definición","step1":"Consulta nativa en panel Dictionary","step2":"Ventana sin robo de foco","step3":"Motor macOS 13.5+ nativo"},"open":{"title":"Abrir enlace","chip":"URL","step1":"Esquema http/https verificado","step2":"Envío a NSWorkspace.shared","step3":"Sin procesos hijos pendientes"},"translate":{"title":"NextAI Translator","chip":"Extensión","step1":"Texto enviado a BobClipScriptRunner.xpc","step2":"Salida formateada bajo selección","step3":"Copia con un clic disponible"}},"actionLabels":{"copy":"Copiar","cut":"Cortar","paste":"Pegar","lookup":"Diccionario","open":"Abrir enlace","reveal":"Mostrar en Finder","search":"Buscar","translator":"Traducir"},"kofi":{"handle":"angelasimmons","label":"Apóyame","background":"#9fc7b8","textColor":"#161c1a"}}</script>
 <script type="module" src="/assets/system.js"></script>
 <script type="module" src="/assets/motion/motion.js"></script>
 <script type="module" src="/assets/layout/layout.js"></script>
 <script type="module" src="/assets/diagrams/mount.js"></script>
 <script type="module" src="/site.js"></script>
+<script type="module" src="/kofi.js" fetchpriority="low"></script>
 </body>
 </html>

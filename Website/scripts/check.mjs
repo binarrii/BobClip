@@ -119,9 +119,12 @@ for (const entry of locales) {
     assert.ok(fs.existsSync(new URL(localPath.slice(1), root)), `${locale}: missing asset ${target.pathname}`);
   }
 
-  // Verify About website & GitHub links inside Studio
+  // Verify About website & GitHub links inside Studio and Ko-fi widget integration
   assert.ok(html.includes('href="https://bobclip.skyviiew.com/"'), `${locale}: missing About website link`);
   assert.ok(html.includes('href="https://github.com/binarrii/BobClip"'), `${locale}: missing GitHub link`);
+  assert.ok(html.includes('href="https://ko-fi.com/angelasimmons"'), `${locale}: missing Ko-fi link`);
+  assert.ok(html.includes('src="/kofi.js"'), `${locale}: missing /kofi.js script tag`);
+  assert.ok(fs.existsSync(new URL('kofi.js', root)), `${locale}: missing public/kofi.js`);
 
   const choices = Object.fromEntries([...html.matchAll(/data-language-choice="([^"]+)" href="([^"]+)"/g)].map(match => [match[1], match[2]]));
   assert.deepEqual(choices, { system: '/?lang=system', ...routes });
@@ -133,6 +136,7 @@ for (const entry of locales) {
   assert.equal(manifest.start_url, m.path);
   for (const doc of [geo, geoFull]) {
     assert.ok(doc.includes(app.downloadUrl));
+    assert.ok(doc.includes('https://ko-fi.com/angelasimmons'));
     assert.ok(!forbiddenBrandPattern.test(doc));
     for (const edition of locales) {
       assert.ok(doc.includes(`](${origin + edition.path})`));
@@ -148,6 +152,8 @@ for (const entry of locales) {
 
   const runtime = scriptData(html, 'site-i18n');
   assert.equal(runtime.locale, locale);
+  assert.equal(runtime.kofi.handle, 'angelasimmons');
+  assert.equal(runtime.kofi.label, m.support_me);
   console.log(`PASS ${locale}: static HTML, rich SEO/JSON-LD, GEO llms/llms-full, manifest, GitHub CTA, zero legacy refs`);
 }
 

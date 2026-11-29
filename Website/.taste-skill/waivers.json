@@ -1,0 +1,7 @@
+[
+  {
+    "check": "nav-covers",
+    "target": "div.floatingchat-container-wrap-mobi",
+    "reason": "Third-party Ko-fi floating tip widget intentionally fixed at bottom-left corner, not a site navigation bar; mobile footer clearance and nav-locked hiding are handled in site.css."
+  }
+]

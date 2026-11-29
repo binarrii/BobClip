@@ -4,6 +4,8 @@
 
 > **BobClip** 是 macOS 平台上 **PopClip** 的免费开源平替，基于 Swift 6 原生构建的轻量划词弹出栏与扩展动作工具（`macOS 13.5+`、AppKit + SwiftUI + JavaScriptCore + CoreData）。
 
+<a href="https://ko-fi.com/angelasimmons"><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.ko-fi.com/cdn/kofi3.png?v=3"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=3" height="36" alt="Buy Me a Coffee at ko-fi.com"></picture></a>
+
 ## 主要特性
 
 - **原生划词弹出栏**：选中文本后自动在选区上方/下方弹出浮动工具栏（支持双击选词、拖拽划词、Shift+点击、长按以及浏览器地址栏等触发手势）。

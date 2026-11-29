@@ -7,6 +7,7 @@
 <script src="/language.js" data-routes="{{locale_routes}}"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://storage.ko-fi.com">
 <link href="https://fonts.googleapis.com/css2?family=Epilogue:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/system.css">
 <link rel="stylesheet" href="/assets/ui/cards.css">
@@ -365,6 +366,7 @@
           <ul>
             <li><a href="{{release_url}}">{{release_notes}}</a></li>
             <li><a href="https://github.com/binarrii/BobClip">GitHub</a></li>
+            <li><a href="{{kofi_url}}">{{support_me}}</a></li>
           </ul>
         </div>
       </div>
@@ -381,5 +383,6 @@
 <script type="module" src="/assets/layout/layout.js"></script>
 <script type="module" src="/assets/diagrams/mount.js"></script>
 <script type="module" src="/site.js"></script>
+<script type="module" src="/kofi.js" fetchpriority="low"></script>
 </body>
 </html>

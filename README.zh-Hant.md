@@ -4,6 +4,8 @@
 
 > **BobClip** 是 macOS 平台上 **PopClip** 的免費開源替代方案，基於 Swift 6 原生建構的輕量劃詞彈出列與擴展動作工具（`macOS 13.5+`、AppKit + SwiftUI + JavaScriptCore + CoreData）。
 
+<a href="https://ko-fi.com/angelasimmons"><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.ko-fi.com/cdn/kofi3.png?v=3"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=3" height="36" alt="Buy Me a Coffee at ko-fi.com"></picture></a>
+
 ## 主要特色
 
 - **原生劃詞彈出列**：選取文字後自動於選區上方或下方彈出浮動工具列（支援雙擊選字、拖曳選取、Shift+點按、長按及瀏覽器網址列等觸發手勢）。

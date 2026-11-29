@@ -8,6 +8,8 @@ const publicDir = path.join(project, 'public');
 const template = fs.readFileSync(path.join(project, 'templates/index.html'), 'utf8');
 const origin = 'https://bobclip.skyviiew.com';
 const repo = 'https://github.com/binarrii/BobClip';
+const kofiHandle = 'angelasimmons';
+const kofiUrl = 'https://ko-fi.com/angelasimmons';
 const version = '0.1.0';
 const build = 1;
 const lastModified = '2026-11-29';
@@ -320,6 +322,7 @@ function geoSources(m) {
     [m.release_notes, release],
     [m.source, repo],
     [m.issue, `${repo}/issues`],
+    [m.support_me, kofiUrl],
     [m.apple_guidance, sourceLinks.apple],
   ];
 }
@@ -484,6 +487,12 @@ for (const m of catalogs) {
       search: m.act_search,
       translator: m.act_translate,
     },
+    kofi: {
+      handle: kofiHandle,
+      label: m.support_me,
+      background: '#9fc7b8',
+      textColor: '#161c1a',
+    },
   };
   const raw = {
     seo_head: seoHead(enriched),
@@ -500,6 +509,7 @@ for (const m of catalogs) {
     apple_guidance_url: sourceLinks.apple,
     download_url: download,
     release_url: release,
+    kofi_url: kofiUrl,
   };
   const html = template.replace(/\{\{([a-z0-9_]+)\}\}/g, (_, key) => {
     if (Object.hasOwn(raw, key)) return raw[key];

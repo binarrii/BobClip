@@ -4,6 +4,8 @@
 
 > **BobClip** es una alternativa gratuita y de código abierto a **PopClip** para macOS: una barra emergente nativa y ligera para selección de texto y ejecución de extensiones, desarrollada con Swift 6 (`macOS 13.5+`, AppKit + SwiftUI + JavaScriptCore + CoreData).
 
+<a href="https://ko-fi.com/angelasimmons"><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.ko-fi.com/cdn/kofi3.png?v=3"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=3" height="36" alt="Buy Me a Coffee at ko-fi.com"></picture></a>
+
 ## Características principales
 
 - **Barra emergente nativa al seleccionar texto**: Muestra automáticamente una barra flotante encima o debajo del texto seleccionado en cualquier aplicación de macOS (compatible con doble clic, arrastre, Mayús+clic, pulsación prolongada y barra de direcciones del navegador).

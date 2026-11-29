@@ -29,4 +29,5 @@
 - [更新说明](https://github.com/binarrii/BobClip/releases)
 - [查看 GitHub 源码](https://github.com/binarrii/BobClip)
 - [反馈问题](https://github.com/binarrii/BobClip/issues)
+- [支持我](https://ko-fi.com/angelasimmons)
 - [查看 Apple 官方应用打开指南](https://support.apple.com/zh-cn/102445)
