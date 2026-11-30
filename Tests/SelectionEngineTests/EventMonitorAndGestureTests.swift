@@ -1296,6 +1296,58 @@ final class EventMonitorAndGestureTests: XCTestCase {
         XCTAssertEqual(roundTripped.initialCursorCategory, .iBeam)
     }
 
+    func testTripleClickCoalescesDoubleClickAndPreservesModifierFlagsAfterDoubleClick() async throws {
+        let backend = StubInputBackend()
+        let service = EventMonitorService(
+            gestureDetector: SelectionGestureDetector(configuration: SelectionGestureDetector.Configuration()),
+            useOutOfProcessProvider: { false },
+            inProcessBackendFactory: { backend },
+            multiClickCoalesceDelayProvider: { 0.08 }
+        )
+        try await service.start()
+        var iterator = service.events.makeAsyncIterator()
+
+        // 1. Rapid triple-click (click 1 -> click 2 -> click 3 within 80ms coalesce window):
+        // must cancel the pending clickCount==2 trigger and emit ONLY clickCount==3 once.
+        let pt = ScreenPoint(x: 220, y: 310)
+        service.handleRawInput(.mouseDown(location: pt, timestamp: 1.000, clickCount: 1, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        service.handleRawInput(.mouseUp(location: pt, timestamp: 1.030, clickCount: 1, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        service.handleRawInput(.mouseDown(location: pt, timestamp: 1.080, clickCount: 2, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        service.handleRawInput(.mouseUp(location: pt, timestamp: 1.110, clickCount: 2, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+
+        try await Task.sleep(nanoseconds: 25_000_000) // 25ms < 80ms coalesce window
+        service.handleRawInput(.mouseDown(location: pt, timestamp: 1.135, clickCount: 3, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        service.handleRawInput(.mouseUp(location: pt, timestamp: 1.165, clickCount: 3, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+
+        let firstEvent = await iterator.next()
+        XCTAssertEqual(firstEvent?.kind, .multiClick)
+        XCTAssertEqual(firstEvent?.clickCount, 3, "Triple-click must coalesce the intermediate double-click and emit only clickCount==3")
+
+        // 2. Double-click followed by Shift key press (flagsChanged) must NOT cancel the pending double-click.
+        service.handleRawInput(.mouseDown(location: pt, timestamp: 2.000, clickCount: 2, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        service.handleRawInput(.mouseUp(location: pt, timestamp: 2.030, clickCount: 2, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        service.handleRawInput(.flagsChanged(timestamp: 2.045, modifiers: [.shift]))
+
+        let secondEvent = await iterator.next()
+        XCTAssertEqual(secondEvent?.kind, .multiClick)
+        XCTAssertEqual(secondEvent?.clickCount, 2)
+
+        // 3. Double-click immediately cancelled by a single mouseDown elsewhere within the coalesce window.
+        service.handleRawInput(.mouseDown(location: pt, timestamp: 3.000, clickCount: 2, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        service.handleRawInput(.mouseUp(location: pt, timestamp: 3.030, clickCount: 2, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        try await Task.sleep(nanoseconds: 20_000_000)
+        service.handleRawInput(.mouseDown(location: ScreenPoint(x: 500, y: 500), timestamp: 3.050, clickCount: 1, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+        service.handleRawInput(.mouseUp(location: ScreenPoint(x: 500, y: 500), timestamp: 3.080, clickCount: 1, modifiers: [], bundleIdentifier: "com.apple.Safari"))
+
+        // Emit a synthetic marker after the coalesce window; if the cancelled clickCount==2 had fired, it would arrive first.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        service.injectSyntheticTrigger(kind: .manual, location: pt, bundleIdentifier: "com.apple.Safari")
+        let thirdEvent = await iterator.next()
+        XCTAssertEqual(thirdEvent?.kind, .manual, "Cancelled double-click must not emit before subsequent manual trigger")
+
+        await service.stop()
+    }
+
     private func makeTempMockHelperScript(body: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("bobclip-mock-helper-\(UUID().uuidString)", isDirectory: true)

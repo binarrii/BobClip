@@ -2209,6 +2209,8 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
         var failoverTask: Task<Void, Never>?
     }
 
+    public static let defaultMultiClickCoalesceDelay: TimeInterval = 0.22
+
     public let gestureDetector: SelectionGestureDetector
     public let events: AsyncStream<SelectionTriggerEvent>
 
@@ -2218,20 +2220,24 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
     private let outOfProcessBackendFactory: @Sendable () -> any InputEventBackend
     private let inProcessBackendFactory: @Sendable () -> any InputEventBackend
     private let stabilizationDelayProvider: @Sendable () -> TimeInterval
+    private let multiClickCoalesceDelayProvider: @Sendable () -> TimeInterval
     private let postDragDelayLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    private let pendingMultiClickLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
     public init(
         gestureDetector: SelectionGestureDetector = SelectionGestureDetector(),
         useOutOfProcessProvider: @escaping @Sendable () -> Bool = { DefaultsStore.shared.useOutOfProcessEventMonitor },
         outOfProcessBackendFactory: @escaping @Sendable () -> any InputEventBackend = { OutOfProcessEventMonitorBackend() },
         inProcessBackendFactory: @escaping @Sendable () -> any InputEventBackend = { InProcessEventMonitorBackend() },
-        stabilizationDelayProvider: @escaping @Sendable () -> TimeInterval = { 0.0 }
+        stabilizationDelayProvider: @escaping @Sendable () -> TimeInterval = { 0.0 },
+        multiClickCoalesceDelayProvider: @escaping @Sendable () -> TimeInterval = { EventMonitorService.defaultMultiClickCoalesceDelay }
     ) {
         self.gestureDetector = gestureDetector
         self.useOutOfProcessProvider = useOutOfProcessProvider
         self.outOfProcessBackendFactory = outOfProcessBackendFactory
         self.inProcessBackendFactory = inProcessBackendFactory
         self.stabilizationDelayProvider = stabilizationDelayProvider
+        self.multiClickCoalesceDelayProvider = multiClickCoalesceDelayProvider
 
         let (stream, continuation) = AsyncStream.makeStream(of: SelectionTriggerEvent.self)
         self.events = stream
@@ -2244,7 +2250,8 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
     public convenience init(
         defaultsStore: DefaultsStore,
         inProcessBackendFactory: @escaping @Sendable () -> any InputEventBackend = { InProcessEventMonitorBackend() },
-        stabilizationDelayProvider: @escaping @Sendable () -> TimeInterval = { 0.0 }
+        stabilizationDelayProvider: @escaping @Sendable () -> TimeInterval = { 0.0 },
+        multiClickCoalesceDelayProvider: @escaping @Sendable () -> TimeInterval = { EventMonitorService.defaultMultiClickCoalesceDelay }
     ) {
         self.init(
             gestureDetector: SelectionGestureDetector(configurationProvider: {
@@ -2253,7 +2260,8 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
             useOutOfProcessProvider: { defaultsStore.useOutOfProcessEventMonitor },
             outOfProcessBackendFactory: { OutOfProcessEventMonitorBackend(defaultsStore: defaultsStore) },
             inProcessBackendFactory: inProcessBackendFactory,
-            stabilizationDelayProvider: stabilizationDelayProvider
+            stabilizationDelayProvider: stabilizationDelayProvider,
+            multiClickCoalesceDelayProvider: multiClickCoalesceDelayProvider
         )
     }
 
@@ -2472,17 +2480,33 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
             task?.cancel()
             task = nil
         }
+        pendingMultiClickLock.withLock { task in
+            task?.cancel()
+            task = nil
+        }
         gestureDetector.reset()
         await backend?.stop()
     }
 
     /// Injects a raw input event directly (used by tests and custom input adapters).
     public func handleRawInput(_ rawEvent: RawInputEvent) {
-        if case .mouseDown = rawEvent {
+        switch rawEvent {
+        case .mouseDown:
             postDragDelayLock.withLock { task in
                 task?.cancel()
                 task = nil
             }
+            pendingMultiClickLock.withLock { task in
+                task?.cancel()
+                task = nil
+            }
+        case .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel:
+            pendingMultiClickLock.withLock { task in
+                task?.cancel()
+                task = nil
+            }
+        case .mouseDragged, .mouseUp, .flagsChanged, .cursorObserved:
+            break
         }
 
         let output = gestureDetector.process(rawEvent)
@@ -2504,7 +2528,26 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
                     existing?.cancel()
                     existing = task
                 }
+            } else if trigger.kind == .multiClick && trigger.clickCount == 2 {
+                let coalesceDelay = multiClickCoalesceDelayProvider()
+                if coalesceDelay > 0 {
+                    let task = Task { [weak self] in
+                        try? await Task.sleep(nanoseconds: UInt64(coalesceDelay * 1_000_000_000))
+                        guard !Task.isCancelled else { return }
+                        self?.publish(trigger)
+                    }
+                    pendingMultiClickLock.withLock { existing in
+                        existing?.cancel()
+                        existing = task
+                    }
+                } else {
+                    publish(trigger)
+                }
             } else {
+                pendingMultiClickLock.withLock { existing in
+                    existing?.cancel()
+                    existing = nil
+                }
                 publish(trigger)
             }
         }

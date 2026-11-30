@@ -2423,6 +2423,98 @@ final class BobClipEndToEndTests: XCTestCase {
         XCTAssertEqual(coordinator.lastSelectionContext?.environment.initialCursorCategory, .iBeam)
         XCTAssertEqual(coordinator.lastSelectionContext?.environment.mouseDownLocation, ScreenPoint(x: 210, y: 412))
     }
+
+    func testTripleClickTriggersGrabAndPopupOnlyOnceWithoutIntermediateDoubleClickFlash() async throws {
+        final class CountingGrabber: SelectionGrabbing, @unchecked Sendable {
+            private let lock = NSLock()
+            private var grabs = 0
+
+            var grabCount: Int { lock.withLock { grabs } }
+
+            func grabSelection(
+                trigger: TriggerKind,
+                preferredStrategies: [GrabStrategy],
+                environment: EnvironmentContext,
+                cancellation: CancellationToken
+            ) async throws -> SelectionContext? {
+                _ = preferredStrategies
+                try cancellation.throwIfCancelled()
+                lock.withLock { grabs += 1 }
+                return SelectionContext(
+                    text: "Triple-clicked paragraph text",
+                    trigger: trigger,
+                    grabStrategy: .accessibility,
+                    environment: environment,
+                    selectionBounds: ScreenRect(x: 180, y: 400, width: 260, height: 22),
+                    anchorPoint: environment.mouseLocation,
+                    canCopy: true
+                )
+            }
+        }
+
+        let suite = "com.bobclip.integration.tripleclick.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.useOutOfProcessEventMonitor = false
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+        let eventMonitor = EventMonitorService(
+            defaultsStore: defaultsStore,
+            inProcessBackendFactory: { CountingInputEventBackend() },
+            multiClickCoalesceDelayProvider: { 0.08 }
+        )
+        let countingGrabber = CountingGrabber()
+        let stubCursor = StubCursorDetector(category: .iBeam)
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            cursorDetector: stubCursor,
+            selectionGrabber: countingGrabber,
+            eventMonitor: eventMonitor,
+            iconRenderer: IconRenderer(userDefaults: userDefaults, allowHttpIcons: false),
+            statusHUDController: StatusHUDController(),
+            accessibilityTrustProvider: { true },
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: true,
+            checkAccessibilityOnLaunch: false
+        )
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        let pt = ScreenPoint(x: 240, y: 410)
+        eventMonitor.handleRawInput(.mouseDown(location: pt, timestamp: 10.00, clickCount: 1, modifiers: [], bundleIdentifier: "com.apple.TextEdit", cursorCategory: .iBeam))
+        eventMonitor.handleRawInput(.mouseUp(location: pt, timestamp: 10.03, clickCount: 1, modifiers: [], bundleIdentifier: "com.apple.TextEdit"))
+        eventMonitor.handleRawInput(.mouseDown(location: pt, timestamp: 10.08, clickCount: 2, modifiers: [], bundleIdentifier: "com.apple.TextEdit", cursorCategory: .iBeam))
+        eventMonitor.handleRawInput(.mouseUp(location: pt, timestamp: 10.11, clickCount: 2, modifiers: [], bundleIdentifier: "com.apple.TextEdit"))
+
+        // 25ms later (< 80ms coalesce window), click 3 arrives: popup must not have shown for click 2.
+        try await Task.sleep(nanoseconds: 25_000_000)
+        XCTAssertEqual(countingGrabber.grabCount, 0)
+        XCTAssertFalse(coordinator.popupController.isVisible)
+
+        eventMonitor.handleRawInput(.mouseDown(location: pt, timestamp: 10.135, clickCount: 3, modifiers: [], bundleIdentifier: "com.apple.TextEdit", cursorCategory: .iBeam))
+        eventMonitor.handleRawInput(.mouseUp(location: pt, timestamp: 10.165, clickCount: 3, modifiers: [], bundleIdentifier: "com.apple.TextEdit"))
+
+        let deadline = Date(timeIntervalSinceNow: 1.0)
+        while !coordinator.popupController.isVisible && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        // Wait past the original click-2 coalesce window to ensure click 2 never fires late.
+        try await Task.sleep(nanoseconds: 120_000_000)
+
+        XCTAssertTrue(coordinator.popupController.isVisible)
+        XCTAssertEqual(countingGrabber.grabCount, 1, "Triple-click must grab and present popup exactly once")
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "Triple-clicked paragraph text")
+    }
 }
 
 private final class AccessibilityPromptCounters: @unchecked Sendable {

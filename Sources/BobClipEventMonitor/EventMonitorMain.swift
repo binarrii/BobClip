@@ -491,14 +491,21 @@ private final class HelperGestureTracker: @unchecked Sendable {
 
     private let state: OSAllocatedUnfairLock<State>
     private let onTrigger: @Sendable (SelectionTriggerEvent) -> Void
+    private let multiClickCoalesceDelay: TimeInterval
     private let timerQueue = DispatchQueue(label: "com.bobclip.event-monitor.hold-timer")
     let eventQueue = DispatchQueue(label: "com.bobclip.event-monitor.events")
     private let timerLock = NSLock()
     private var activeHoldTimer: DispatchSourceTimer?
+    private var pendingMultiClickTimer: DispatchSourceTimer?
 
-    init(holdDuration: TimeInterval, onTrigger: @escaping @Sendable (SelectionTriggerEvent) -> Void) {
+    init(
+        holdDuration: TimeInterval,
+        multiClickCoalesceDelay: TimeInterval = 0.22,
+        onTrigger: @escaping @Sendable (SelectionTriggerEvent) -> Void
+    ) {
         let initialConfig = HelperRuntimeConfig(holdTriggerDuration: max(0.05, holdDuration))
         self.state = OSAllocatedUnfairLock(initialState: State(config: initialConfig))
+        self.multiClickCoalesceDelay = max(0, multiClickCoalesceDelay)
         self.onTrigger = onTrigger
     }
 
@@ -546,6 +553,7 @@ private final class HelperGestureTracker: @unchecked Sendable {
             return nil
         }
 
+        cancelPendingMultiClickTimer()
         cancelHoldTimer()
         if let scheduled {
             scheduleHoldTimer(generation: scheduled.generation, duration: scheduled.duration)
@@ -702,7 +710,12 @@ private final class HelperGestureTracker: @unchecked Sendable {
         }
 
         if let emitted {
-            onTrigger(emitted)
+            if emitted.kind == .multiClick && emitted.clickCount == 2 && multiClickCoalesceDelay > 0 {
+                schedulePendingMultiClickTimer(event: emitted, delay: multiClickCoalesceDelay)
+            } else {
+                cancelPendingMultiClickTimer()
+                onTrigger(emitted)
+            }
         }
     }
 
@@ -714,6 +727,7 @@ private final class HelperGestureTracker: @unchecked Sendable {
     }
 
     func handleCancelPending() {
+        cancelPendingMultiClickTimer()
         cancelHoldTimer()
         state.withLock { state in
             state.activeHoldGeneration = nil
@@ -775,6 +789,34 @@ private final class HelperGestureTracker: @unchecked Sendable {
         timerLock.withLock {
             activeHoldTimer?.cancel()
             activeHoldTimer = nil
+        }
+    }
+
+    private func schedulePendingMultiClickTimer(event: SelectionTriggerEvent, delay: TimeInterval) {
+        let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+        timer.schedule(deadline: .now() + max(0.01, delay))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let stillActive = self.timerLock.withLock { () -> Bool in
+                guard self.pendingMultiClickTimer === timer else { return false }
+                self.pendingMultiClickTimer = nil
+                return true
+            }
+            if stillActive {
+                self.onTrigger(event)
+            }
+        }
+        timerLock.withLock {
+            pendingMultiClickTimer?.cancel()
+            pendingMultiClickTimer = timer
+        }
+        timer.resume()
+    }
+
+    private func cancelPendingMultiClickTimer() {
+        timerLock.withLock {
+            pendingMultiClickTimer?.cancel()
+            pendingMultiClickTimer = nil
         }
     }
 }

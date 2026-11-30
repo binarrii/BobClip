@@ -627,4 +627,59 @@ final class SettingsAndUIComponentsTests: XCTestCase {
             XCTAssertLessThanOrEqual(fitted.height, 500, "About pane overflowed height in \(lang.rawValue)")
         }
     }
+
+    func testPopupPanelMultiClickContinuationDefersDismissAndUpdatesInPlaceWithoutFlash() async throws {
+        let panelController = PopupPanelController()
+        panelController.deferredMultiClickDismissDuration = 0.25
+        let copyAction = PopupBarItemDescriptor(kind: .action, title: "Copy", showAsText: true)
+        let wordContext = SelectionContext(
+            text: "word",
+            trigger: .multiClick,
+            selectionBounds: ScreenRect(x: 200, y: 200, width: 60, height: 20),
+            anchorPoint: ScreenPoint(x: 220, y: 210)
+        )
+
+        panelController.show(
+            items: [copyAction],
+            for: wordContext,
+            position: .above,
+            onTriggerAction: { _, _ in }
+        )
+        XCTAssertTrue(panelController.isVisible)
+        XCTAssertFalse(panelController.hasPendingDeferredDismiss)
+
+        // 1. Third-click mouseDown near the active selection defers dismiss so the popup does not blink out.
+        panelController.handleOutsideMouseEvent(
+            screenPoint: NSPoint(x: 222, y: 211),
+            eventType: .leftMouseDown,
+            clickCount: 3
+        )
+        XCTAssertTrue(panelController.isVisible)
+        XCTAssertTrue(panelController.hasPendingDeferredDismiss)
+
+        // 2. Follow-up show(...) for the expanded paragraph cancels the deferred dismiss and updates in-place.
+        let paragraphContext = SelectionContext(
+            text: "Full triple-clicked paragraph sentence.",
+            trigger: .multiClick,
+            selectionBounds: ScreenRect(x: 200, y: 200, width: 320, height: 20),
+            anchorPoint: ScreenPoint(x: 222, y: 211)
+        )
+        panelController.show(
+            items: [copyAction],
+            for: paragraphContext,
+            position: .above,
+            onTriggerAction: { _, _ in }
+        )
+        XCTAssertTrue(panelController.isVisible)
+        XCTAssertFalse(panelController.hasPendingDeferredDismiss)
+
+        // 3. Ordinary single click outside the popup dismisses immediately.
+        panelController.handleOutsideMouseEvent(
+            screenPoint: NSPoint(x: 222, y: 211),
+            eventType: .leftMouseDown,
+            clickCount: 1
+        )
+        XCTAssertFalse(panelController.isVisible)
+        XCTAssertFalse(panelController.hasPendingDeferredDismiss)
+    }
 }

@@ -664,6 +664,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         }
         guard evaluation.decision.allowed else {
             browserTabTask?.cancel()
+            dismissPendingPopupIfNeeded()
             logger.log(
                 level: .debug,
                 category: "Policy",
@@ -680,6 +681,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
                 cancellation: token
             ) else {
                 browserTabTask?.cancel()
+                dismissPendingPopupIfNeeded()
                 logger.log(
                     level: .debug,
                     category: "Grab",
@@ -717,7 +719,14 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             return
         } catch {
             browserTabTask?.cancel()
+            dismissPendingPopupIfNeeded()
             logger.log(level: .error, category: "Grab", message: "Selection grab failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func dismissPendingPopupIfNeeded() {
+        if popupController.hasPendingDeferredDismiss {
+            popupController.dismiss()
         }
     }
 

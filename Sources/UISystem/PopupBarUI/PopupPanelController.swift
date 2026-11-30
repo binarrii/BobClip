@@ -45,10 +45,12 @@ public final class PopupPanelController: NSObject {
 
     private var hoverTask: Task<Void, Never>?
     private var iconRenderTask: Task<Void, Never>?
+    private var deferredOutsideDismissTask: Task<Void, Never>?
     private var renderedIconsBySlotID: [String: NSImage] = [:]
 
     public var dismissOnTyping: Bool = true
     public var folderHoverDwellDuration: TimeInterval = 0.22
+    public var deferredMultiClickDismissDuration: TimeInterval = 0.35
 
     public init(
         iconRenderer: IconRenderer = IconRenderer(),
@@ -70,6 +72,12 @@ public final class PopupPanelController: NSObject {
 
     public var isVisible: Bool {
         panel?.isVisible ?? false
+    }
+
+    /// Returns `true` when an outside multi-click continuation (`clickCount >= 2` near the active
+    /// selection) has deferred panel dismissal so a follow-up `show(...)` can update in-place without flashing.
+    public var hasPendingDeferredDismiss: Bool {
+        deferredOutsideDismissTask != nil
     }
 
     /// Returns `true` when privileged global keyboard/modifier monitors are currently installed.
@@ -103,6 +111,8 @@ public final class PopupPanelController: NSObject {
         onDismiss: DismissHandler? = nil,
         onEditItem: ItemEditHandler? = nil
     ) {
+        deferredOutsideDismissTask?.cancel()
+        deferredOutsideDismissTask = nil
         self.currentContext = context
         self.activeCoordinateSpace = coordinateSpace
         self.activeTheme = theme
@@ -191,6 +201,8 @@ public final class PopupPanelController: NSObject {
 
     /// Dismisses the popup bar and removes active monitors.
     public func dismiss() {
+        deferredOutsideDismissTask?.cancel()
+        deferredOutsideDismissTask = nil
         activeEditorPopover?.close()
         activeEditorPopover = nil
         hoverTask?.cancel()
@@ -440,10 +452,16 @@ public final class PopupPanelController: NSObject {
 
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        ) { [weak self] _ in
+        ) { [weak self] event in
             let clickPoint = NSEvent.mouseLocation
+            let eventType = event.type
+            let clickCount = (eventType == .leftMouseDown) ? max(1, event.clickCount) : 1
             Task { @MainActor [weak self] in
-                self?.handleOutsideMouseEvent(screenPoint: clickPoint)
+                self?.handleOutsideMouseEvent(
+                    screenPoint: clickPoint,
+                    eventType: eventType,
+                    clickCount: clickCount
+                )
             }
         }
 
@@ -456,7 +474,13 @@ public final class PopupPanelController: NSObject {
                 return event
             }
             if let panel = self.panel, !panel.frame.contains(mousePoint) {
-                self.dismiss()
+                let eventType = event.type
+                let clickCount = (eventType == .leftMouseDown) ? max(1, event.clickCount) : 1
+                self.handleOutsideMouseEvent(
+                    screenPoint: mousePoint,
+                    eventType: eventType,
+                    clickCount: clickCount
+                )
             }
             return event
         }
@@ -535,14 +559,58 @@ public final class PopupPanelController: NSObject {
         return panel?.childWindows?.contains(where: { $0.isVisible && $0.frame.contains(screenPoint) }) ?? false
     }
 
-    private func handleOutsideMouseEvent(screenPoint: NSPoint) {
+    internal static func shouldDeferDismissForMultiClickContinuation(
+        screenPoint: NSPoint,
+        eventType: NSEvent.EventType,
+        clickCount: Int,
+        context: SelectionContext?,
+        maxAnchorDistance: CGFloat = 20.0
+    ) -> Bool {
+        guard eventType == .leftMouseDown, clickCount >= 2, let context else {
+            return false
+        }
+        if let anchor = context.anchorPoint {
+            let distance = hypot(screenPoint.x - CGFloat(anchor.x), screenPoint.y - CGFloat(anchor.y))
+            if distance <= maxAnchorDistance {
+                return true
+            }
+        }
+        if let bounds = context.selectionBounds {
+            if bounds.cgRect.insetBy(dx: -maxAnchorDistance, dy: -maxAnchorDistance).contains(screenPoint) {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal func handleOutsideMouseEvent(
+        screenPoint: NSPoint,
+        eventType: NSEvent.EventType = .leftMouseDown,
+        clickCount: Int = 1
+    ) {
         guard let panel, panel.isVisible else { return }
         if isPopoverActive {
             return
         }
-        if !panel.frame.contains(screenPoint) {
-            dismiss()
+        guard !panel.frame.contains(screenPoint) else {
+            return
         }
+        if Self.shouldDeferDismissForMultiClickContinuation(
+            screenPoint: screenPoint,
+            eventType: eventType,
+            clickCount: clickCount,
+            context: currentContext
+        ) {
+            deferredOutsideDismissTask?.cancel()
+            let delayNanos = UInt64(max(0.05, deferredMultiClickDismissDuration) * 1_000_000_000)
+            deferredOutsideDismissTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: delayNanos)
+                guard !Task.isCancelled, let self, self.isVisible else { return }
+                self.dismiss()
+            }
+            return
+        }
+        dismiss()
     }
 
     private func updateActiveModifiers(_ flags: ModifierFlags) {
