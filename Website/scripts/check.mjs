@@ -149,6 +149,11 @@ for (const entry of locales) {
   assert.ok(geoFull.includes('com.bobclip.app'));
   assert.ok(geoFull.includes('BobClipScriptRunner.xpc'));
   assert.ok(geoFull.includes('BOBCLIP_TEXT'));
+  const documentation = `https://github.com/binarrii/BobClip/blob/main/${entry.readme}`;
+  assert.ok(fs.existsSync(new URL(`../../${entry.readme}`, import.meta.url)), `${locale}: missing ${entry.readme}`);
+  assert.ok(html.includes(`href="${documentation}"`), `${locale}: missing HTML documentation link`);
+  assert.ok(geo.includes(`](${documentation})`), `${locale}: missing llms.txt documentation link`);
+  assert.ok(geoFull.includes(`](${documentation})`), `${locale}: missing llms-full.txt documentation link`);
   assert.ok(sitemap.includes(`<loc>${canonical}</loc>`));
   assert.ok(sitemap.includes(`<image:loc>${canonical}share.jpg</image:loc>`));
 

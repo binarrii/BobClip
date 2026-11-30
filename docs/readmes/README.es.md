@@ -1,6 +1,6 @@
 # BobClip
 
-[English](README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | **Español**
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | **Español**
 
 > **BobClip** es una alternativa gratuita y de código abierto a **PopClip** para macOS: una barra emergente nativa y ligera para selección de texto y ejecución de extensiones, desarrollada con Swift 6 (`macOS 13.5+`, AppKit + SwiftUI + JavaScriptCore + CoreData).
 

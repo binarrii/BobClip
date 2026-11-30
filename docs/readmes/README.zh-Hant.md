@@ -1,6 +1,6 @@
 # BobClip
 
-[English](README.md) | [简体中文](README.zh-Hans.md) | **繁體中文** | [Español](README.es.md)
+[English](../../README.md) | [简体中文](README.zh-Hans.md) | **繁體中文** | [Español](README.es.md)
 
 > **BobClip** 是 macOS 平台上 **PopClip** 的免費開源替代方案，基於 Swift 6 原生建構的輕量劃詞彈出列與擴展動作工具（`macOS 13.5+`、AppKit + SwiftUI + JavaScriptCore + CoreData）。
 

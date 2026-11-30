@@ -24,7 +24,7 @@
 
 - [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/)
 - [BobClip 完整技術參考](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
-- [使用說明](https://github.com/binarrii/BobClip/blob/main/README.zh-Hant.md)
+- [使用說明](https://github.com/binarrii/BobClip/blob/main/docs/readmes/README.zh-Hant.md)
 - [下載 BobClip](https://github.com/binarrii/BobClip/releases/download/v1.0.0/BobClip-1.0.0-universal.dmg)
 - [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.0.0/SHA256SUMS.txt)
 - [更新說明](https://github.com/binarrii/BobClip/releases/tag/v1.0.0)
