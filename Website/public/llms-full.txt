@@ -4,7 +4,7 @@
 
 ## Technical specifications
 
-- Version: 1.0.2 (build 3)
+- Version: 1.0.3 (build 4)
 - Bundle Identifier: com.bobclip.app
 - XPC Service: com.bobclip.app.script-runner (BobClipScriptRunner.xpc)
 - Event Helper: BobClipEventMonitor
@@ -88,9 +88,9 @@ GitHub releases use ad-hoc signing without Apple notarization. [Read Apple’s a
 - [BobClip product facts](https://bobclip.skyviiew.com/)
 - [BobClip full technical reference](https://bobclip.skyviiew.com/llms-full.txt)
 - [Documentation](https://github.com/binarrii/BobClip/blob/main/README.md)
-- [Download BobClip](https://github.com/binarrii/BobClip/releases/download/v1.0.2/BobClip-1.0.2-universal.dmg)
-- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.0.2/SHA256SUMS.txt)
-- [Release notes](https://github.com/binarrii/BobClip/releases/tag/v1.0.2)
+- [Download BobClip](https://github.com/binarrii/BobClip/releases/download/v1.0.3/BobClip-1.0.3-universal.dmg)
+- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.0.3/SHA256SUMS.txt)
+- [Release notes](https://github.com/binarrii/BobClip/releases/tag/v1.0.3)
 - [View source on GitHub](https://github.com/binarrii/BobClip)
 - [Report an issue](https://github.com/binarrii/BobClip/issues)
 - [Support me](https://ko-fi.com/angelasimmons)
