@@ -347,8 +347,12 @@ private struct LayoutTreeRow: View {
                 .labelsHidden()
                 .toggleStyle(.checkbox)
 
-                Image(systemName: iconSymbolName)
-                    .foregroundColor(item.enabled ? .primary : .secondary)
+                LayoutItemIconView(
+                    item: item,
+                    viewModel: viewModel,
+                    pointSize: 15,
+                    dimWhenDisabled: true
+                )
 
                 Text(displayTitle)
                     .foregroundColor(item.enabled ? .primary : .secondary)
@@ -365,18 +369,87 @@ private struct LayoutTreeRow: View {
             }
         }
     }
+}
 
-    private var iconSymbolName: String {
-        switch item.kind {
-        case .folder: return "folder"
-        case .separator: return "minus"
-        case .sectionBreak: return "rectangle.split.1x2"
-        case .pageBreak: return "doc.text"
-        case .action:
-            if case .symbol(let name, _) = item.customIcon {
-                return name
+private struct LayoutItemIconView: View {
+    let item: LayoutItemModel
+    @ObservedObject var viewModel: SettingsViewModel
+    var pointSize: CGFloat = 16
+    var dimWhenDisabled: Bool = true
+
+    @State private var asyncImage: NSImage?
+
+    private var effectiveSpecifier: IconSpecifier? {
+        viewModel.effectiveIcon(for: item)
+    }
+
+    private var tintColorHex: String? {
+        item.options["colorHex"]?.stringValue
+    }
+
+    private var isDimmed: Bool {
+        dimWhenDisabled && !item.enabled
+    }
+
+    private var plainSystemSymbolName: String? {
+        guard tintColorHex == nil,
+              case .symbol(let name, let modifiers) = effectiveSpecifier,
+              modifiers == IconModifier(),
+              NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil else {
+            return nil
+        }
+        return name
+    }
+
+    private var asyncTaskKey: String {
+        let specKey = effectiveSpecifier.map { IconSpecifierParser.format($0) } ?? "none"
+        let pkgKey = viewModel.packageForItem(item)?.id ?? ""
+        let fileCount = viewModel.filesByExtensionID[pkgKey]?.count ?? 0
+        return "\(item.id.uuidString)|\(specKey)|\(tintColorHex ?? "")|\(fileCount)|\(Int(pointSize))"
+    }
+
+    var body: some View {
+        let boxSize = pointSize + 2
+        Group {
+            if let symbolName = plainSystemSymbolName {
+                Image(systemName: symbolName)
+                    .font(.system(size: max(11, pointSize - 1), weight: .regular))
+                    .foregroundColor(isDimmed ? .secondary : .primary)
+            } else if let immediate = viewModel.renderImmediateItemIcon(for: item, pointSize: pointSize) {
+                renderedNSImageView(immediate)
+            } else if let asyncImage {
+                renderedNSImageView(asyncImage)
+            } else {
+                Image(systemName: "sparkles")
+                    .font(.system(size: max(11, pointSize - 1), weight: .regular))
+                    .foregroundColor(isDimmed ? .secondary : .primary)
             }
-            return "sparkles"
+        }
+        .frame(width: boxSize, height: boxSize)
+        .task(id: asyncTaskKey) {
+            if plainSystemSymbolName != nil
+                || viewModel.renderImmediateItemIcon(for: item, pointSize: pointSize) != nil {
+                asyncImage = nil
+                return
+            }
+            asyncImage = await viewModel.renderAsyncItemIcon(for: item, pointSize: pointSize)
+        }
+    }
+
+    @ViewBuilder
+    private func renderedNSImageView(_ image: NSImage) -> some View {
+        if image.isTemplate {
+            Image(nsImage: image)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .foregroundColor(isDimmed ? .secondary : .primary)
+        } else {
+            Image(nsImage: image)
+                .renderingMode(.original)
+                .resizable()
+                .scaledToFit()
+                .opacity(isDimmed ? 0.55 : 1.0)
         }
     }
 }
@@ -446,11 +519,25 @@ private struct ItemEditorSection: View {
                     .font(.system(.caption, design: .monospaced))
                     .frame(maxWidth: 110)
 
+                    LayoutItemIconView(
+                        item: item,
+                        viewModel: viewModel,
+                        pointSize: 18,
+                        dimWhenDisabled: false
+                    )
+
                     Button(l10n.t("settings.actions.pick_icon")) {
                         if let onOpen = viewModel.onOpenIconPicker {
                             onOpen(item.id)
                         } else {
-                            let initial = item.customIcon.map { IconSpecifierParser.format($0) }
+                            let initial = viewModel.effectiveIcon(for: item).map {
+                                IconSpecifierParser.format(
+                                    ParsedIconSpecifier(
+                                        specifier: $0,
+                                        extra: IconExtraModifiers(colorHex: item.options["colorHex"]?.stringValue)
+                                    )
+                                )
+                            }
                             IconPickerWindowController.shared.showIconPicker(initialSpecifier: initial) { parsed in
                                 viewModel.updateItem(
                                     id: item.id,
@@ -460,6 +547,13 @@ private struct ItemEditorSection: View {
                                 )
                             }
                         }
+                    }
+
+                    if viewModel.hasCustomIconOverride(for: item) {
+                        Button(l10n.t("common.clear")) {
+                            viewModel.clearItemCustomIcon(id: item.id)
+                        }
+                        .buttonStyle(.borderless)
                     }
                 }
             }

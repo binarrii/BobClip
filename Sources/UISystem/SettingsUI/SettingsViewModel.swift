@@ -95,6 +95,7 @@ public final class SettingsViewModel: ObservableObject {
     private let defaultsStore: DefaultsStore
     private let userDefaults: UserDefaults
     private let persistenceStore: (any PersistenceStoring)?
+    public let iconRenderer: IconRenderer
     private let accessibilityTrustProvider: @Sendable () -> Bool
     private let adHocSignatureProvider: @Sendable () -> Bool
     private let accessibilityPermissionResetter: @Sendable (String) async -> Bool
@@ -202,11 +203,13 @@ public final class SettingsViewModel: ObservableObject {
         adHocSignatureProvider: @escaping @Sendable () -> Bool = { SettingsViewModel.currentProcessIsAdHocSigned() },
         accessibilityPermissionResetter: (@Sendable (String) async -> Bool)? = nil,
         accessibilitySettingsOpener: (@MainActor @Sendable () -> Void)? = nil,
-        bundleIdentifier: String = AppInfo.bundleIdentifier
+        bundleIdentifier: String = AppInfo.bundleIdentifier,
+        iconRenderer: IconRenderer? = nil
     ) {
         self.defaultsStore = defaultsStore
         self.userDefaults = userDefaults
         self.persistenceStore = persistenceStore
+        self.iconRenderer = iconRenderer ?? IconRenderer(userDefaults: userDefaults)
         self.accessibilityTrustProvider = accessibilityTrustProvider
         self.adHocSignatureProvider = adHocSignatureProvider
         self.accessibilityPermissionResetter = accessibilityPermissionResetter ?? Self.defaultResetAccessibilityPermission
@@ -670,6 +673,13 @@ public final class SettingsViewModel: ObservableObject {
         persistLayoutItems()
     }
 
+    public func clearItemCustomIcon(id: UUID) {
+        mutateItem(id: id, in: &layoutItems) { item in
+            item.customIcon = nil
+        }
+        persistLayoutItems()
+    }
+
     @discardableResult
     public func moveItemIntoFolder(itemId: UUID, folderId: UUID?) -> Bool {
         guard itemId != folderId else { return false }
@@ -851,9 +861,126 @@ public final class SettingsViewModel: ObservableObject {
         if let exact = packagesByExtensionID[item.canonical] {
             return exact
         }
+        let lower = item.canonical.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower == "app.popclip.builtin.copy" || lower == "app.popclip.builtin.copy.action",
+           let copyPkg = packagesByExtensionID["app.bobclip.builtin.copy"] {
+            return copyPkg
+        }
         return packagesByExtensionID.values.first { pkg in
             pkg.actions.contains { $0.id == item.canonical || $0.extensionIdentifier == item.canonical }
         }
+    }
+
+    /// Resolves the unconfigured default icon for a layout item (distinct built-in symbols, package/action icons, or layout glyphs).
+    public func defaultIcon(for item: LayoutItemModel) -> IconSpecifier? {
+        switch item.kind {
+        case .folder:
+            return .symbol(name: "folder")
+        case .separator:
+            return .symbol(name: "minus")
+        case .sectionBreak:
+            return .symbol(name: "rectangle.split.1x2")
+        case .pageBreak:
+            return .symbol(name: "doc.text")
+        case .action:
+            if let pkg = packageForItem(item) {
+                if let exactActionIcon = pkg.actions.first(where: { $0.id == item.canonical })?.icon {
+                    return exactActionIcon
+                }
+                if pkg.actions.count == 1, let singleActionIcon = pkg.actions[0].icon {
+                    return singleActionIcon
+                }
+                if let pkgIcon = pkg.icon {
+                    return pkgIcon
+                }
+            }
+            return IconSpecifier.defaultBuiltInIcon(forCanonical: item.canonical)
+        }
+    }
+
+    /// Resolves the effective icon displayed for a layout item, falling back to `defaultIcon(for:)` when `customIcon` is unset.
+    public func effectiveIcon(for item: LayoutItemModel) -> IconSpecifier? {
+        switch item.kind {
+        case .separator, .sectionBreak, .pageBreak:
+            return defaultIcon(for: item)
+        case .folder, .action:
+            return item.customIcon ?? defaultIcon(for: item)
+        }
+    }
+
+    /// Builds an in-memory / disk package asset context for rendering bundled or local extension icons in Settings.
+    public func iconContext(for item: LayoutItemModel) -> PopupPackageIconContext? {
+        guard let pkg = packageForItem(item), !pkg.isBuiltIn else { return nil }
+        let files = filesByExtensionID[pkg.id] ?? []
+        var filesMap: [String: Data] = [:]
+        for file in files where !file.isDirectory {
+            filesMap[file.relativePath] = file.data
+        }
+        return PopupPackageIconContext(
+            packageBaseURL: pkg.packageURL,
+            filesByRelativePath: filesMap
+        )
+    }
+
+    /// Returns `true` when the user has overridden the item's icon with something different from its default icon.
+    public func hasCustomIconOverride(for item: LayoutItemModel) -> Bool {
+        guard item.kind == .action || item.kind == .folder,
+              let custom = item.customIcon else {
+            return false
+        }
+        if custom == defaultIcon(for: item) {
+            return false
+        }
+        if let pkgIcon = packageForItem(item)?.icon, custom == pkgIcon {
+            return false
+        }
+        return true
+    }
+
+    /// Synchronously renders a local or cached `NSImage` for a layout item's effective icon.
+    public func renderImmediateItemIcon(
+        for item: LayoutItemModel,
+        pointSize: CGFloat = 16,
+        scaleFactor: CGFloat = 2.0
+    ) -> NSImage? {
+        guard let specifier = effectiveIcon(for: item) else { return nil }
+        let parsed = ParsedIconSpecifier(specifier: specifier)
+        let colorHex = item.options["colorHex"]?.stringValue
+        let context = iconContext(for: item)
+        let assetLoader: PackageAssetLoader? = context.flatMap { ctx in
+            ctx.filesByRelativePath.isEmpty ? nil : { @Sendable path in ctx.assetData(for: path) }
+        }
+        return iconRenderer.renderImmediateNSImage(
+            parsed,
+            pointSize: pointSize,
+            scaleFactor: scaleFactor,
+            tintColorHex: colorHex,
+            packageBaseURLOverride: context?.packageBaseURL,
+            packageAssetLoaderOverride: assetLoader
+        )
+    }
+
+    /// Asynchronously renders an `NSImage` for a layout item's effective icon (used for uncached Iconify or HTTP icons).
+    public func renderAsyncItemIcon(
+        for item: LayoutItemModel,
+        pointSize: CGFloat = 16,
+        scaleFactor: CGFloat = 2.0
+    ) async -> NSImage? {
+        guard let specifier = effectiveIcon(for: item) else { return nil }
+        let parsed = ParsedIconSpecifier(specifier: specifier)
+        let colorHex = item.options["colorHex"]?.stringValue
+        let context = iconContext(for: item)
+        let assetLoader: PackageAssetLoader? = context.flatMap { ctx in
+            ctx.filesByRelativePath.isEmpty ? nil : { @Sendable path in ctx.assetData(for: path) }
+        }
+        return try? await iconRenderer.renderNSImage(
+            parsed,
+            pointSize: pointSize,
+            scaleFactor: scaleFactor,
+            tintColorHex: colorHex,
+            packageBaseURLOverride: context?.packageBaseURL,
+            packageAssetLoaderOverride: assetLoader
+        )
     }
 
     public func installExtensionFromPanel() {

@@ -180,7 +180,8 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             defaultsStore: defaultsStore,
             userDefaults: userDefaults,
             persistenceStore: resolvedPersistence,
-            accessibilityTrustProvider: accessibilityTrustProvider
+            accessibilityTrustProvider: accessibilityTrustProvider,
+            iconRenderer: resolvedIconRenderer
         )
         let resolvedSettingsWC = settingsWindowController ?? SettingsWindowController(viewModel: resolvedSettingsVM)
 
@@ -1229,7 +1230,16 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         settingsViewModel.onOpenIconPicker = { [weak self] itemID in
             guard let self else { return }
             let existing = self.findLayoutItem(id: itemID, in: self.settingsViewModel.layoutItems)
-            let initialSpec = existing?.customIcon.map { IconSpecifierParser.format(ParsedIconSpecifier(specifier: $0)) }
+            let initialSpec = existing
+                .flatMap { self.settingsViewModel.effectiveIcon(for: $0) }
+                .map {
+                    IconSpecifierParser.format(
+                        ParsedIconSpecifier(
+                            specifier: $0,
+                            extra: IconExtraModifiers(colorHex: existing?.options["colorHex"]?.stringValue)
+                        )
+                    )
+                }
             self.showIconPicker(initialSpecifier: initialSpec) { [weak self] parsed in
                 self?.settingsViewModel.updateItem(
                     id: itemID,
@@ -1791,7 +1801,6 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         if let idx = layoutItems.firstIndex(where: { $0.canonical == registeredPackage.summary.id }) {
             layoutItems[idx].trashedAt = nil
             layoutItems[idx].enabled = true
-            layoutItems[idx].customIcon = registeredPackage.summary.icon
         } else {
             let nextSort = (layoutItems.map(\.sortKey).max() ?? 0) + 1
             let newItem = LayoutItemModel(
@@ -1801,7 +1810,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
                 enabled: true,
                 presentation: .automatic,
                 customTitle: nil,
-                customIcon: registeredPackage.summary.icon
+                customIcon: nil
             )
             layoutItems.append(newItem)
         }

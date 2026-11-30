@@ -2515,6 +2515,53 @@ final class BobClipEndToEndTests: XCTestCase {
         XCTAssertEqual(countingGrabber.grabCount, 1, "Triple-click must grab and present popup exactly once")
         XCTAssertEqual(coordinator.lastSelectionContext?.text, "Triple-clicked paragraph text")
     }
+
+    func testUnconfiguredSeededBuiltInAndBundledActionsExposeDistinctDefaultIconsInSettings() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundledExtsDir = repoRoot.appendingPathComponent("Resources/Extensions", isDirectory: true)
+
+        let suite = "com.bobclip.integration.defaulticons.\(UUID().uuidString)"
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            bundledExtensionsDirectory: bundledExtsDir
+        )
+        defer {
+            userDefaults.removePersistentDomain(forName: suite)
+        }
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        let vm = coordinator.settingsViewModel
+        XCTAssertEqual(vm.layoutItems.count, 9, "Expected 8 built-ins + bundled NextAI Translator")
+
+        var builtInSymbols = Set<String>()
+        for item in vm.layoutItems {
+            XCTAssertNil(item.customIcon, "Freshly seeded \(item.canonical) should keep customIcon nil")
+            XCTAssertFalse(vm.hasCustomIconOverride(for: item))
+
+            let effective = try XCTUnwrap(vm.effectiveIcon(for: item), "Missing effectiveIcon for \(item.canonical)")
+            if item.canonical.hasPrefix("app.bobclip.builtin.") {
+                guard case .symbol(let symbolName, _) = effective else {
+                    return XCTFail("Expected SF Symbol default icon for \(item.canonical)")
+                }
+                XCTAssertNotEqual(symbolName, "sparkles")
+                XCTAssertTrue(builtInSymbols.insert(symbolName).inserted, "Duplicate built-in default icon '\(symbolName)'")
+            } else {
+                // Bundled NextAI Translator should resolve its bundled PNG icon rather than sparkles.
+                XCTAssertEqual(effective, .bundle(path: "icon.png"))
+            }
+
+            let rendered = vm.renderImmediateItemIcon(for: item, pointSize: 16)
+            XCTAssertNotNil(rendered, "Expected synchronous icon render for \(item.canonical)")
+        }
+        XCTAssertEqual(builtInSymbols.count, 8)
+    }
 }
 
 private final class AccessibilityPromptCounters: @unchecked Sendable {

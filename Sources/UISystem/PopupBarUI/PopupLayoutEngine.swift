@@ -122,7 +122,10 @@ public struct PopupBarItemDescriptor: Sendable, Equatable, Hashable, Identifiabl
         self.title = layoutItem.customTitle ?? defaultTitle ?? layoutItem.canonical
         self.alternateTitle = alternateTitle
         self.modifierBadge = modifierBadge
-        self.icon = layoutItem.customIcon ?? defaultIcon
+        let fallbackIcon: IconSpecifier? = layoutItem.kind == .folder
+            ? .symbol(name: "folder")
+            : IconSpecifier.defaultBuiltInIcon(forCanonical: layoutItem.canonical)
+        self.icon = layoutItem.customIcon ?? defaultIcon ?? fallbackIcon
         if let iconContext {
             var merged = iconContext
             if merged.packageBaseURL == nil {

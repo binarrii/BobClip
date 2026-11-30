@@ -682,4 +682,104 @@ final class SettingsAndUIComponentsTests: XCTestCase {
         XCTAssertFalse(panelController.isVisible)
         XCTAssertFalse(panelController.hasPendingDeferredDismiss)
     }
+
+    func testSettingsViewModelResolvesDistinctDefaultBuiltInIconsAndExtensionAssets() throws {
+        let suite = "SettingsIconsTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let builtInCanonicals = [
+            "app.bobclip.builtin.copy",
+            "app.bobclip.builtin.cut",
+            "app.bobclip.builtin.paste",
+            "app.bobclip.builtin.search",
+            "app.bobclip.builtin.openlink",
+            "app.bobclip.builtin.lookup",
+            "app.bobclip.builtin.revealfile",
+            "app.bobclip.builtin.spelling"
+        ]
+        var items = builtInCanonicals.enumerated().map { index, canonical in
+            LayoutItemModel(
+                kind: .action,
+                canonical: canonical,
+                sortKey: Decimal((index + 1) * 10),
+                enabled: true,
+                customIcon: nil
+            )
+        }
+
+        let extID = "com.example.bundled.translator"
+        let svgData = Data("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" fill=\"currentColor\"/></svg>".utf8)
+        let extPkg = ExtensionPackageSummary(
+            id: extID,
+            name: "Bundled Translator",
+            icon: .bundle(path: "translator.svg"),
+            packageURL: URL(fileURLWithPath: "/tmp/translator.bobclipext"),
+            isBuiltIn: false,
+            actions: [
+                ActionDefinition(
+                    id: "\(extID).action",
+                    extensionIdentifier: extID,
+                    actionIdentifier: "translate",
+                    title: "Translate",
+                    icon: .bundle(path: "icon.svg"),
+                    kind: .custom(name: "translate")
+                )
+            ]
+        )
+        let extItem = LayoutItemModel(kind: .action, canonical: extID, sortKey: 90, enabled: true, customIcon: nil)
+        items.append(extItem)
+
+        let vm = SettingsViewModel(
+            defaultsStore: DefaultsStore(defaults: defaults),
+            userDefaults: defaults,
+            initialLayoutItems: items,
+            initialPackages: [extPkg]
+        )
+        vm.filesByExtensionID[extID] = [
+            LoadedPackageFile(
+                relativePath: "icon.svg",
+                absoluteURL: URL(fileURLWithPath: "/tmp/translator.bobclipext/icon.svg"),
+                data: svgData
+            ),
+            LoadedPackageFile(
+                relativePath: "translator.svg",
+                absoluteURL: URL(fileURLWithPath: "/tmp/translator.bobclipext/translator.svg"),
+                data: svgData
+            )
+        ]
+
+        // All 8 unconfigured built-in items must resolve to 8 distinct non-sparkles SF Symbols even without packages loaded.
+        var resolvedBuiltInSymbols = Set<String>()
+        for builtInItem in items.prefix(8) {
+            let effective = try XCTUnwrap(vm.effectiveIcon(for: builtInItem))
+            guard case .symbol(let name, _) = effective else {
+                return XCTFail("Expected SF Symbol for \(builtInItem.canonical)")
+            }
+            XCTAssertNotEqual(name, "sparkles")
+            XCTAssertNotEqual(name, "folder")
+            XCTAssertTrue(resolvedBuiltInSymbols.insert(name).inserted, "Duplicate default icon '\(name)' for \(builtInItem.canonical)")
+            XCTAssertFalse(vm.hasCustomIconOverride(for: builtInItem))
+            XCTAssertNotNil(vm.renderImmediateItemIcon(for: builtInItem, pointSize: 16))
+        }
+        XCTAssertEqual(resolvedBuiltInSymbols.count, 8)
+
+        // Bundled file-backed extension resolves its package/action asset and renders synchronously.
+        XCTAssertEqual(vm.effectiveIcon(for: extItem), .bundle(path: "icon.svg"))
+        XCTAssertFalse(vm.hasCustomIconOverride(for: extItem))
+        let renderedExt = vm.renderImmediateItemIcon(for: extItem, pointSize: 16)
+        XCTAssertNotNil(renderedExt)
+
+        // Setting a custom icon marks override and clearing it restores the default icon.
+        let copyItemID = items[0].id
+        vm.updateItem(id: copyItemID, title: nil, customIcon: .symbol(name: "star"))
+        let customized = try XCTUnwrap(vm.layoutItems.first { $0.id == copyItemID })
+        XCTAssertEqual(vm.effectiveIcon(for: customized), .symbol(name: "star"))
+        XCTAssertTrue(vm.hasCustomIconOverride(for: customized))
+
+        vm.clearItemCustomIcon(id: copyItemID)
+        let restored = try XCTUnwrap(vm.layoutItems.first { $0.id == copyItemID })
+        XCTAssertEqual(vm.effectiveIcon(for: restored), .symbol(name: "doc.on.doc"))
+        XCTAssertFalse(vm.hasCustomIconOverride(for: restored))
+    }
 }

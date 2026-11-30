@@ -76,7 +76,8 @@ public final class IconPickerViewModel: ObservableObject {
     public static let curatedSFSymbols: [String] = [
         "star", "sparkles", "magnifyingglass", "doc.on.doc", "scissors",
         "doc.on.clipboard", "clipboard", "link", "paperplane", "envelope",
-        "folder", "book.closed", "textformat.abc", "globe", "terminal",
+        "folder", "doc.viewfinder", "character.book.closed", "book.closed",
+        "textformat.abc.dottedunderline", "textformat.abc", "globe", "terminal",
         "chevron.left.forwardslash.chevron.right", "bolt", "wand.and.stars",
         "highlighter", "pencil", "trash", "square.and.arrow.up", "arrow.down.doc",
         "bookmark", "tag", "flag", "eye", "gearshape", "ellipsis.circle",

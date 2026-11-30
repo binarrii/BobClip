@@ -169,12 +169,147 @@ public final class IconRenderer: IconRendering, Sendable {
         return image
     }
 
+    /// Synchronously renders a `ParsedIconSpecifier` when its backing source is available locally
+    /// or already cached in memory/disk. Returns `nil` when an asynchronous network fetch is required.
+    public func renderImmediateIcon(
+        _ parsed: ParsedIconSpecifier,
+        targetSize: ScreenSize = ScreenSize(width: 24, height: 24),
+        scaleFactor: Double = 2.0,
+        tintColorHex: String? = nil,
+        packageBaseURLOverride: URL? = nil,
+        packageAssetLoaderOverride: PackageAssetLoader? = nil
+    ) throws -> RenderedIcon? {
+        var effective = parsed
+        if let tintColorHex, let normalized = IconSpecifierParser.normalizeHexColor(tintColorHex) {
+            effective.extra.colorHex = normalized
+        }
+
+        guard let source = try resolveImmediateSource(
+            effective.specifier,
+            extra: effective.extra,
+            packageBaseURL: packageBaseURLOverride ?? packageBaseURL,
+            packageAssetLoader: packageAssetLoaderOverride ?? packageAssetLoader
+        ) else {
+            return nil
+        }
+
+        let pngData = try renderToPNGData(
+            source: source,
+            modifiers: effective.modifiers,
+            extra: effective.extra,
+            targetSize: targetSize,
+            scaleFactor: scaleFactor
+        )
+
+        let isTemplate = !effective.modifiers.preserveColor && effective.extra.colorHex == nil
+        return RenderedIcon(
+            imageData: pngData,
+            format: .png,
+            isTemplate: isTemplate,
+            size: targetSize
+        )
+    }
+
+    /// Synchronously renders a local or cached specifier into an `NSImage` for zero-flicker UI rendering.
+    @MainActor
+    public func renderImmediateNSImage(
+        _ parsed: ParsedIconSpecifier,
+        pointSize: CGFloat = 24,
+        scaleFactor: CGFloat = 2.0,
+        tintColorHex: String? = nil,
+        packageBaseURLOverride: URL? = nil,
+        packageAssetLoaderOverride: PackageAssetLoader? = nil
+    ) -> NSImage? {
+        guard let rendered = try? renderImmediateIcon(
+            parsed,
+            targetSize: ScreenSize(width: Double(pointSize), height: Double(pointSize)),
+            scaleFactor: Double(scaleFactor),
+            tintColorHex: tintColorHex,
+            packageBaseURLOverride: packageBaseURLOverride,
+            packageAssetLoaderOverride: packageAssetLoaderOverride
+        ),
+        let image = NSImage(data: rendered.imageData) else {
+            return nil
+        }
+        image.size = NSSize(width: pointSize, height: pointSize)
+        image.isTemplate = rendered.isTemplate
+        return image
+    }
+
     // MARK: - Source Resolution
 
     private enum ResolvedSource {
         case imageData(Data)
         case symbolName(String)
         case monogram(String, isMonospaced: Bool)
+    }
+
+    private func resolveImmediateSource(
+        _ specifier: IconSpecifier,
+        extra: IconExtraModifiers,
+        packageBaseURL: URL?,
+        packageAssetLoader: PackageAssetLoader?
+    ) throws -> ResolvedSource? {
+        switch specifier {
+        case .bundle(let path, _):
+            if let safePath = Self.validatedRelativePath(path) {
+                if let assetData = packageAssetLoader?(safePath) {
+                    return .imageData(assetData)
+                }
+                if let baseURL = packageBaseURL,
+                   let fileURL = try? resolveSafeLocalFileURL(relativePath: safePath, baseURL: baseURL),
+                   let data = try? Data(contentsOf: fileURL),
+                   !data.isEmpty {
+                    return .imageData(data)
+                }
+            }
+            return .symbolName(Self.bundleSymbolName(for: path))
+
+        case .symbol(let name, _):
+            return .symbolName(name)
+
+        case .text(let value, _):
+            let clamped = String(value.prefix(3))
+            return .monogram(clamped, isMonospaced: extra.isMonospaced)
+
+        case .iconify(let name, _):
+            let parts = name.split(whereSeparator: { $0 == ":" || $0 == "/" }).map(String.init)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else {
+                throw IconRenderError.invalidSpecifier("iconify:\(name)")
+            }
+            let cacheKey = "\(parts[0]):\(parts[1])"
+            if let cached = memoryCache.withLock({ $0[cacheKey] }) {
+                return .imageData(cached)
+            }
+            if let diskURL = diskCacheURL(for: parts[0], iconName: parts[1]),
+               let diskData = try? Data(contentsOf: diskURL),
+               !diskData.isEmpty {
+                storeInMemoryCache(diskData, forKey: cacheKey)
+                return .imageData(diskData)
+            }
+            return nil
+
+        case .localFile(let path, _):
+            guard let safePath = Self.validatedRelativePath(path) else {
+                throw IconRenderError.untrustedLocalFile
+            }
+            if let assetData = packageAssetLoader?(safePath) {
+                return .imageData(assetData)
+            }
+            guard let baseURL = packageBaseURL else {
+                throw IconRenderError.untrustedLocalFile
+            }
+            let fileURL = try resolveSafeLocalFileURL(relativePath: safePath, baseURL: baseURL)
+            let data = try Data(contentsOf: fileURL)
+            return .imageData(data)
+
+        case .dataURI(let uri, _):
+            let data = try decodeDataURI(uri)
+            return .imageData(data)
+
+        case .http:
+            return nil
+        }
     }
 
     private func resolveSource(
@@ -713,9 +848,9 @@ public final class IconRenderer: IconRendering, Sendable {
         case "pasteplain", "paste-plain": return "clipboard"
         case "search", "magnifyingglass": return "magnifyingglass"
         case "openlink", "open-link", "link": return "link"
-        case "reveal", "revealfile", "reveal-file", "finder": return "folder"
-        case "dictionary", "lookup": return "book.closed"
-        case "spelling", "spellcheck": return "textformat.abc"
+        case "reveal", "revealfile", "reveal-file", "finder": return "doc.viewfinder"
+        case "dictionary", "lookup": return "character.book.closed"
+        case "spelling", "spellcheck": return "textformat.abc.dottedunderline"
         case "email", "compose", "composeemail": return "envelope"
         case "folder": return "folder"
         case "settings", "preferences", "gear": return "gearshape"

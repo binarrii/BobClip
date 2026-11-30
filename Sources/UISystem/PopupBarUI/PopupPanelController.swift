@@ -141,6 +141,8 @@ public final class PopupPanelController: NSObject {
         }
 
         ensurePanel()
+        renderedIconsBySlotID.removeAll()
+        populateImmediateIconsForCurrentPage()
         rebuildContentAndPosition(preferredPosition: position)
         installEventMonitors()
         prefetchCurrentPageIcons()
@@ -152,6 +154,8 @@ public final class PopupPanelController: NSObject {
         if let preferredPosition {
             activePosition = preferredPosition
         }
+        renderedIconsBySlotID.removeAll()
+        populateImmediateIconsForCurrentPage()
         rebuildContentAndPosition(preferredPosition: activePosition)
         prefetchCurrentPageIcons()
     }
@@ -227,6 +231,7 @@ public final class PopupPanelController: NSObject {
         case .movedSelection:
             bubbleView?.updateSelection(selectedSlotID: state.currentLevel.selectedSlotId)
         case .openedFolder, .closedFolder, .changedPage:
+            populateImmediateIconsForCurrentPage()
             rebuildContentAndPosition(preferredPosition: activePosition)
             prefetchCurrentPageIcons()
         case .triggerAction(let item):
@@ -331,6 +336,39 @@ public final class PopupPanelController: NSObject {
         panel.orderFrontRegardless()
     }
 
+    private func populateImmediateIconsForCurrentPage() {
+        guard let page = navigationState?.currentPage else { return }
+        let pointSize = activeMetrics.iconPointSize
+        let scaleFactor = panel?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+
+        for slot in page.allSlots {
+            guard renderedIconsBySlotID[slot.id] == nil,
+                  let item = slot.kind.itemDescriptor,
+                  slot.resolvedPresentation != .textOnly,
+                  let icon = item.icon else {
+                continue
+            }
+            let parsed = ParsedIconSpecifier(specifier: icon)
+            let context = item.iconContext
+            let assetLoader: PackageAssetLoader?
+            if let context, !context.filesByRelativePath.isEmpty {
+                assetLoader = { @Sendable relativePath in context.assetData(for: relativePath) }
+            } else {
+                assetLoader = nil
+            }
+            if let image = iconRenderer.renderImmediateNSImage(
+                parsed,
+                pointSize: pointSize,
+                scaleFactor: scaleFactor,
+                tintColorHex: item.colorHex,
+                packageBaseURLOverride: context?.packageBaseURL,
+                packageAssetLoaderOverride: assetLoader
+            ) {
+                renderedIconsBySlotID[slot.id] = image
+            }
+        }
+    }
+
     private func prefetchCurrentPageIcons() {
         iconRenderTask?.cancel()
         guard let page = navigationState?.currentPage else { return }
@@ -343,7 +381,8 @@ public final class PopupPanelController: NSObject {
         }
 
         let iconRequests: [IconPrefetchRequest] = page.allSlots.compactMap { slot in
-            guard let item = slot.kind.itemDescriptor,
+            guard renderedIconsBySlotID[slot.id] == nil,
+                  let item = slot.kind.itemDescriptor,
                   slot.resolvedPresentation != .textOnly,
                   let icon = item.icon else {
                 return nil
@@ -355,6 +394,7 @@ public final class PopupPanelController: NSObject {
                 iconContext: item.iconContext
             )
         }
+        guard !iconRequests.isEmpty else { return }
 
         let pointSize = activeMetrics.iconPointSize
         let scaleFactor = Double(panel?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
@@ -404,6 +444,7 @@ public final class PopupPanelController: NSObject {
         case .folder(let folder):
             if state.pushFolder(id: folder.id) {
                 self.navigationState = state
+                populateImmediateIconsForCurrentPage()
                 rebuildContentAndPosition(preferredPosition: activePosition)
                 prefetchCurrentPageIcons()
             }
@@ -411,6 +452,7 @@ public final class PopupPanelController: NSObject {
         case .backButton:
             if state.popFolder() {
                 self.navigationState = state
+                populateImmediateIconsForCurrentPage()
                 rebuildContentAndPosition(preferredPosition: activePosition)
                 prefetchCurrentPageIcons()
             }
@@ -418,6 +460,7 @@ public final class PopupPanelController: NSObject {
         case .moreButton(let target, _), .previousPageButton(let target, _):
             if state.goToPage(target) {
                 self.navigationState = state
+                populateImmediateIconsForCurrentPage()
                 rebuildContentAndPosition(preferredPosition: activePosition)
                 prefetchCurrentPageIcons()
             }
@@ -439,6 +482,7 @@ public final class PopupPanelController: NSObject {
             guard var state = self.navigationState else { return }
             if state.pushFolder(id: folder.id) {
                 self.navigationState = state
+                self.populateImmediateIconsForCurrentPage()
                 self.rebuildContentAndPosition(preferredPosition: self.activePosition)
                 self.prefetchCurrentPageIcons()
             }

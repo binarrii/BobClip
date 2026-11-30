@@ -419,4 +419,33 @@ final class ActionExecutorAndBuiltInsTests: XCTestCase {
             }
         }
     }
+
+    func testBuiltInExtensionsHaveDistinctDefaultIconsAlignedWithCore() throws {
+        let packages = BuiltInExtensionsCatalog.allPackages
+        XCTAssertEqual(packages.count, 8)
+
+        var symbolNames = Set<String>()
+        for package in packages {
+            let expected = try XCTUnwrap(
+                IconSpecifier.defaultBuiltInIcon(forCanonical: package.id),
+                "Missing IconSpecifier.defaultBuiltInIcon for \(package.id)"
+            )
+            XCTAssertEqual(package.icon, expected, "Package icon mismatch for \(package.id)")
+            let action = try XCTUnwrap(package.actions.first)
+            XCTAssertEqual(action.icon, expected, "Action icon mismatch for \(package.id)")
+
+            guard case .symbol(let name, _) = expected else {
+                return XCTFail("Expected SF Symbol default icon for \(package.id)")
+            }
+            XCTAssertNotEqual(name, "sparkles", "Built-in \(package.id) must not fall back to sparkles")
+            XCTAssertNotEqual(name, "folder", "Built-in \(package.id) must be distinct from layout folders")
+            XCTAssertTrue(symbolNames.insert(name).inserted, "Duplicate built-in default icon '\(name)' on \(package.id)")
+        }
+
+        XCTAssertEqual(symbolNames.count, 8)
+        XCTAssertEqual(
+            IconSpecifier.defaultBuiltInIcon(forCanonical: BuiltInExtensionsCatalog.legacyCopyAliasIdentifier),
+            IconSpecifier.defaultBuiltInIcon(forCanonical: BuiltInExtensionsCatalog.copyIdentifier)
+        )
+    }
 }

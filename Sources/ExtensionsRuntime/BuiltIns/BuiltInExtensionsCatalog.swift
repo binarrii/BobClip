@@ -184,13 +184,14 @@ public enum BuiltInExtensionsCatalog: Sendable {
 
     public static var dictionaryPackage: ExtensionPackageSummary {
         let names = localizedMap(en: "Dictionary", es: "Diccionario", zhHans: "词典", zhHK: "詞典")
+        let defaultIcon = IconSpecifier.defaultBuiltInIcon(forCanonical: dictionaryIdentifier) ?? .symbol(name: "character.book.closed")
         let action = ActionDefinition(
             id: "\(dictionaryIdentifier).action",
             extensionIdentifier: dictionaryIdentifier,
             actionIdentifier: "lookup",
             title: "Dictionary",
             localizedTitles: names,
-            icon: .symbol(name: "book"),
+            icon: defaultIcon,
             kind: .builtIn(.dictionary),
             requirements: [.keyword(.text)],
             restorePasteboard: true,
@@ -206,7 +207,7 @@ public enum BuiltInExtensionsCatalog: Sendable {
             description: "Look up the selected word or phrase in Dictionary (hold Shift to copy definition).",
             version: "1.0",
             author: "BobClip",
-            icon: .symbol(name: "book"),
+            icon: defaultIcon,
             packageURL: URL(fileURLWithPath: "/builtin/\(dictionaryIdentifier)"),
             isBuiltIn: true,
             actions: [action]
@@ -246,13 +247,14 @@ public enum BuiltInExtensionsCatalog: Sendable {
 
     public static var revealFilePackage: ExtensionPackageSummary {
         let names = localizedMap(en: "Reveal File", es: "Mostrar archivo", zhHans: "显示文件", zhHK: "顯示檔案")
+        let defaultIcon = IconSpecifier.defaultBuiltInIcon(forCanonical: revealFileIdentifier) ?? .symbol(name: "doc.viewfinder")
         let action = ActionDefinition(
             id: "\(revealFileIdentifier).action",
             extensionIdentifier: revealFileIdentifier,
             actionIdentifier: "revealfile",
             title: "Reveal File",
             localizedTitles: names,
-            icon: .symbol(name: "folder"),
+            icon: defaultIcon,
             kind: .builtIn(.revealFile),
             requirements: [.keyword(.path)],
             restorePasteboard: true
@@ -264,7 +266,7 @@ public enum BuiltInExtensionsCatalog: Sendable {
             description: "Reveal the first detected file or folder path in Finder.",
             version: "1.0",
             author: "BobClip",
-            icon: .symbol(name: "folder"),
+            icon: defaultIcon,
             packageURL: URL(fileURLWithPath: "/builtin/\(revealFileIdentifier)"),
             isBuiltIn: true,
             actions: [action]

@@ -282,6 +282,42 @@ public enum IconSpecifier: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+public extension IconSpecifier {
+    /// Returns the distinct default SF Symbol name for a built-in action canonical identifier
+    /// (including `.action` suffixes and legacy aliases), or `nil` for non-built-in identifiers.
+    static func defaultBuiltInSymbolName(forCanonical canonical: String) -> String? {
+        let normalized = canonical
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        switch normalized {
+        case "app.bobclip.builtin.copy", "app.bobclip.builtin.copy.action",
+             "app.popclip.builtin.copy", "app.popclip.builtin.copy.action":
+            return "doc.on.doc"
+        case "app.bobclip.builtin.cut", "app.bobclip.builtin.cut.action":
+            return "scissors"
+        case "app.bobclip.builtin.paste", "app.bobclip.builtin.paste.action":
+            return "doc.on.clipboard"
+        case "app.bobclip.builtin.search", "app.bobclip.builtin.search.action":
+            return "magnifyingglass"
+        case "app.bobclip.builtin.openlink", "app.bobclip.builtin.openlink.action":
+            return "link"
+        case "app.bobclip.builtin.lookup", "app.bobclip.builtin.lookup.action":
+            return "character.book.closed"
+        case "app.bobclip.builtin.revealfile", "app.bobclip.builtin.revealfile.action":
+            return "doc.viewfinder"
+        case "app.bobclip.builtin.spelling", "app.bobclip.builtin.spelling.action":
+            return "textformat.abc.dottedunderline"
+        default:
+            return nil
+        }
+    }
+
+    /// Returns the distinct default `IconSpecifier` for a built-in action canonical identifier, or `nil`.
+    static func defaultBuiltInIcon(forCanonical canonical: String) -> IconSpecifier? {
+        defaultBuiltInSymbolName(forCanonical: canonical).map { .symbol(name: $0) }
+    }
+}
+
 /// Input control type for an extension option.
 public enum ExtensionOptionType: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
     case boolean
