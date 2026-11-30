@@ -16,7 +16,7 @@
 
 ## Instalación
 
-Descarga el DMG universal más reciente (`BobClip-1.0.1-universal.dmg`, Apple silicon e Intel, `macOS 13.5+`) desde [GitHub Releases](https://github.com/binarrii/BobClip/releases/latest) o en la web oficial [bobclip.skyviiew.com](https://bobclip.skyviiew.com/).
+Descarga el DMG universal más reciente (`BobClip-1.0.2-universal.dmg`, Apple silicon e Intel, `macOS 13.5+`) desde [GitHub Releases](https://github.com/binarrii/BobClip/releases/latest) o en la web oficial [bobclip.skyviiew.com](https://bobclip.skyviiew.com/).
 
 1. Abre el archivo `.dmg` descargado y arrastra **BobClip** a **Aplicaciones**.
 2. Concede el permiso de **Accesibilidad** en **Ajustes del Sistema → Privacidad y seguridad → Accesibilidad** cuando se te solicite.
