@@ -926,4 +926,171 @@ final class SelectionGrabEngineTests: XCTestCase {
         XCTAssertEqual(context.grabStrategy, .accessibility)
         XCTAssertTrue(context.canCopy, "Chrome AX selection must keep Copy available even when unvalidated Edit->Copy reports AXEnabled==false")
     }
+
+    func testHitTestCandidatePointsAndFallbackRoleUpgradeHeuristics() {
+        // Click / tiny movement (< 4pt): single endpoint only
+        let clickPts = SystemAccessibilityInspector.hitTestCandidatePoints(
+            mouseLocation: ScreenPoint(x: 200, y: 300),
+            dragStartLocation: ScreenPoint(x: 202, y: 301)
+        )
+        XCTAssertEqual(clickPts, [ScreenPoint(x: 200, y: 300)])
+
+        // Short drag (4pt <= dist < 12pt): [end, start]
+        let shortDragPts = SystemAccessibilityInspector.hitTestCandidatePoints(
+            mouseLocation: ScreenPoint(x: 208, y: 300),
+            dragStartLocation: ScreenPoint(x: 200, y: 300)
+        )
+        XCTAssertEqual(shortDragPts, [ScreenPoint(x: 208, y: 300), ScreenPoint(x: 200, y: 300)])
+
+        // Wide out-of-bounds drag (>= 12pt): [end, start, midpoint]
+        let wideDragPts = SystemAccessibilityInspector.hitTestCandidatePoints(
+            mouseLocation: ScreenPoint(x: 680, y: 300),
+            dragStartLocation: ScreenPoint(x: 200, y: 300)
+        )
+        XCTAssertEqual(wideDragPts, [
+            ScreenPoint(x: 680, y: 300),
+            ScreenPoint(x: 200, y: 300),
+            ScreenPoint(x: 440, y: 300)
+        ])
+
+        // Fallback role upgrade: blocked AXButton (e.g. Quote overlay at mouseUp) upgrades to content role
+        XCTAssertTrue(SystemAccessibilityInspector.shouldPreferHitFallback(currentFallbackRole: nil, candidateHitRole: "AXStaticText"))
+        XCTAssertTrue(SystemAccessibilityInspector.shouldPreferHitFallback(currentFallbackRole: "AXButton", candidateHitRole: "AXStaticText"))
+        XCTAssertTrue(SystemAccessibilityInspector.shouldPreferHitFallback(currentFallbackRole: "AXToolbar", candidateHitRole: "AXGroup"))
+        // All-blocked button drag does NOT upgrade
+        XCTAssertFalse(SystemAccessibilityInspector.shouldPreferHitFallback(currentFallbackRole: "AXButton", candidateHitRole: "AXButton"))
+        // Existing non-blocked focused text field is preserved
+        XCTAssertFalse(SystemAccessibilityInspector.shouldPreferHitFallback(currentFallbackRole: "AXTextField", candidateHitRole: "AXGroup"))
+    }
+
+    func testSelectionGrabEngineForwardsDragStartLocationAndHandlesIBeamOverlayButtonFallback() async throws {
+        // 1. Out-of-bounds mouseUp misses while dragStartLocation recovers selected text & bounds
+        final class MultiPointAXInspector: AccessibilityInspecting, @unchecked Sendable {
+            private let lock = NSLock()
+            private var capturedPairs: [(end: ScreenPoint?, start: ScreenPoint?)] = []
+
+            var recordedPairs: [(end: ScreenPoint?, start: ScreenPoint?)] {
+                lock.withLock { capturedPairs }
+            }
+
+            func probeFocusedSelection(
+                processIdentifier: Int32?,
+                timeout: TimeInterval,
+                maxDepth: Int,
+                maxElementVisits: Int
+            ) async -> AccessibilityProbeResult {
+                AccessibilityProbeResult()
+            }
+
+            func probeFocusedSelection(
+                processIdentifier: Int32?,
+                bundleIdentifier: String?,
+                mouseLocation: ScreenPoint?,
+                dragStartLocation: ScreenPoint?,
+                timeout: TimeInterval,
+                maxDepth: Int,
+                maxElementVisits: Int
+            ) async -> AccessibilityProbeResult {
+                lock.withLock { capturedPairs.append((mouseLocation, dragStartLocation)) }
+                let points = SystemAccessibilityInspector.hitTestCandidatePoints(
+                    mouseLocation: mouseLocation,
+                    dragStartLocation: dragStartLocation
+                )
+                // Text spans x: 180...520; mouseUp at x=680 is out-of-bounds, but start/midpoint hits text.
+                let hitInsideText = points.contains { $0.x >= 180 && $0.x <= 520 }
+                if hitInsideText {
+                    return AccessibilityProbeResult(
+                        selectedText: "为什么浏览器和部分编辑器又不拦截箭头光标？",
+                        selectionBounds: ScreenRect(x: 180, y: 290, width: 340, height: 24),
+                        axRole: "AXWebArea",
+                        capabilities: AccessibilityCapabilities(canCopy: true)
+                    )
+                }
+                return AccessibilityProbeResult(selectedText: nil, axRole: "AXButton")
+            }
+
+            func triggerEditCopyMenuItem(processIdentifier: Int32?) async -> Bool { false }
+        }
+
+        let multiInspector = MultiPointAXInspector()
+        let multiEngine = SelectionGrabEngine(
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibility: multiInspector
+        )
+        let startPt = ScreenPoint(x: 200, y: 300)
+        let endPt = ScreenPoint(x: 680, y: 300)
+        let grabbed = try await multiEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .pointingHand,
+                mouseLocation: endPt,
+                mouseDownLocation: startPt,
+                initialCursorCategory: .iBeam
+            ),
+            cancellation: CancellationToken()
+        )
+        let context = try XCTUnwrap(grabbed)
+        XCTAssertEqual(context.text, "为什么浏览器和部分编辑器又不拦截箭头光标？")
+        XCTAssertEqual(context.grabStrategy, .accessibility)
+        XCTAssertEqual(context.selectionBounds, ScreenRect(x: 180, y: 290, width: 340, height: 24))
+        XCTAssertEqual(multiInspector.recordedPairs.count, 1)
+        XCTAssertEqual(multiInspector.recordedPairs.first?.end, endPt)
+        XCTAssertEqual(multiInspector.recordedPairs.first?.start, startPt)
+
+        // 2. Dormant Electron AX tree where mouseUp hits Quote AXButton (selectedText == nil),
+        //    Edit -> Copy is enabled, and drag started on .iBeam -> falls back cleanly to pasteboard.
+        let pbBackend = InMemoryPasteboardBackend(initialChangeCount: 1)
+        let buttonOverlayInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXButton",
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                await pbBackend.simulateCopy(text: "RecoveredViaEditCopy")
+                return true
+            }
+        )
+        let pbEngine = SelectionGrabEngine(
+            pasteboard: PasteboardController(backend: pbBackend),
+            accessibility: buttonOverlayInspector,
+            configuration: SelectionGrabEngine.Configuration(pasteboardRestoreDelay: 0.01)
+        )
+        let recovered = try await pbEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .pointingHand,
+                mouseLocation: endPt,
+                mouseDownLocation: startPt,
+                initialCursorCategory: .iBeam
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertEqual(recovered?.text, "RecoveredViaEditCopy")
+        XCTAssertEqual(recovered?.grabStrategy, .pasteboard)
+        await pbEngine.waitForPendingPasteboardRestores()
+
+        // 3. Same AXButton probe WITHOUT initial .iBeam stays suppressed.
+        let suppressedWithoutIBeam = try await pbEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .arrow,
+                mouseLocation: endPt,
+                mouseDownLocation: startPt,
+                initialCursorCategory: nil
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(suppressedWithoutIBeam)
+    }
 }

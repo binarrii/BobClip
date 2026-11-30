@@ -277,6 +277,8 @@ public struct EnvironmentContext: Codable, Sendable, Equatable, Hashable {
     public var cursorCategory: CursorCategory
     public var modifiers: ModifierFlags
     public var mouseLocation: ScreenPoint?
+    public var mouseDownLocation: ScreenPoint?
+    public var initialCursorCategory: CursorCategory?
 
     public init(
         bundleIdentifier: String? = nil,
@@ -291,7 +293,9 @@ public struct EnvironmentContext: Codable, Sendable, Equatable, Hashable {
         isFullscreen: Bool = false,
         cursorCategory: CursorCategory = .unknown,
         modifiers: ModifierFlags = [],
-        mouseLocation: ScreenPoint? = nil
+        mouseLocation: ScreenPoint? = nil,
+        mouseDownLocation: ScreenPoint? = nil,
+        initialCursorCategory: CursorCategory? = nil
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.appName = appName
@@ -306,6 +310,8 @@ public struct EnvironmentContext: Codable, Sendable, Equatable, Hashable {
         self.cursorCategory = cursorCategory
         self.modifiers = modifiers
         self.mouseLocation = mouseLocation
+        self.mouseDownLocation = mouseDownLocation
+        self.initialCursorCategory = initialCursorCategory
     }
 }
 

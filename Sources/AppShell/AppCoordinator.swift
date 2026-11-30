@@ -159,7 +159,10 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         let resolvedEventMonitor = eventMonitor ?? EventMonitorService(
             defaultsStore: defaultsStore,
             inProcessBackendFactory: {
-                InProcessEventMonitorBackend(accessibilityTrustProvider: accessibilityTrustProvider)
+                InProcessEventMonitorBackend(
+                    accessibilityTrustProvider: accessibilityTrustProvider,
+                    cursorCategoryProvider: { cursorDetector.currentCursorCategory() }
+                )
             }
         )
         let resolvedSystemServices = RuntimeSystemServices(
@@ -584,22 +587,25 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         if isPopupClickTrigger,
            sameTargetApp,
            let panelFrame = popupController.panelFrame,
-           panelFrame.contains(event.location.cgPoint) {
+           panelFrame.contains((event.startLocation ?? event.location).cgPoint) {
             return
         }
 
         // Capture cursor, modifiers, and frontmost app synchronously BEFORE any async IPC.
         var env = captureSynchronousEnvironmentContext(
             location: event.location,
+            mouseDownLocation: event.startLocation,
+            initialCursorCategory: event.initialCursorCategory,
             bundleIdentifierOverride: event.bundleIdentifier,
             modifiersOverride: event.modifiers,
             isAddressBarTrigger: event.kind == .addressBar
         )
 
+        let initialCursorSuffix = env.initialCursorCategory.map { ", initialCursor=\($0.rawValue)" } ?? ""
         logger.log(
             level: .debug,
             category: "Selection",
-            message: "Trigger \(event.kind.rawValue) in \(env.bundleIdentifier ?? "<unknown>") (cursor=\(env.cursorCategory.rawValue))"
+            message: "Trigger \(event.kind.rawValue) in \(env.bundleIdentifier ?? "<unknown>") (cursor=\(env.cursorCategory.rawValue)\(initialCursorSuffix))"
         )
 
         let shouldQueryBrowser = defaultsStore.enableBrowserURLDetection
@@ -1620,6 +1626,8 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
 
     private func captureSynchronousEnvironmentContext(
         location: ScreenPoint?,
+        mouseDownLocation: ScreenPoint? = nil,
+        initialCursorCategory: CursorCategory? = nil,
         bundleIdentifierOverride: String? = nil,
         modifiersOverride: ModifierFlags? = nil,
         isAddressBarTrigger: Bool = false
@@ -1660,7 +1668,9 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             isFullscreen: false,
             cursorCategory: cursor,
             modifiers: modifiers,
-            mouseLocation: location ?? ScreenPoint(NSEvent.mouseLocation)
+            mouseLocation: location ?? ScreenPoint(NSEvent.mouseLocation),
+            mouseDownLocation: mouseDownLocation,
+            initialCursorCategory: initialCursorCategory
         )
     }
 

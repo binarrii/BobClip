@@ -355,4 +355,37 @@ final class PolicyPipelineAndRulesTests: XCTestCase {
             XCTAssertFalse(manifest.requiresEnhancedAccessibilityActivation, nativeApp)
         }
     }
+
+    func testPolicyPipelineAllowsOutOfBoundsReleaseWhenInitialCursorWasIBeam() async {
+        let pipeline = PolicyPipeline(configuration: PolicyConfiguration())
+
+        // Strict non-lenient app (e.g. uncatalogued Electron app or TextEdit):
+        // mouseUp landed on `.pointingHand` (floating Quote button) or `.arrow` (blank right margin),
+        // but the drag started on `.iBeam` -> must be allowed.
+        for releaseCursor in [CursorCategory.arrow, .pointingHand] {
+            let allowedEval = await pipeline.evaluate(
+                trigger: .drag,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.antigravity",
+                    cursorCategory: releaseCursor,
+                    initialCursorCategory: .iBeam
+                )
+            )
+            XCTAssertTrue(allowedEval.decision.allowed, "Expected initial .iBeam to permit release cursor \(releaseCursor)")
+        }
+
+        // Without initial .iBeam (nil or .arrow), arrow/pointingHand drag in strict app stays blocked.
+        for initialCursor in [nil, CursorCategory.arrow] {
+            let blockedEval = await pipeline.evaluate(
+                trigger: .drag,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.antigravity",
+                    cursorCategory: .arrow,
+                    initialCursorCategory: initialCursor
+                )
+            )
+            XCTAssertFalse(blockedEval.decision.allowed)
+            XCTAssertEqual(blockedEval.stages.last?.stage, .probe)
+        }
+    }
 }

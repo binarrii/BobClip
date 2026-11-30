@@ -117,6 +117,38 @@ public protocol CursorDetecting: Sendable {
     ) -> Bool
 }
 
+public extension CursorDetecting {
+    /// Evaluates whether a selection gesture is permitted given both the `mouseUp` cursor (`category`)
+    /// and an optional initial/mid-drag cursor (`initialCategory`).
+    ///
+    /// When a drag, multi-click, or shift-click positively observed an I-beam cursor (`.iBeam`),
+    /// it remains permitted even if the pointer drifted outside the text bounds onto a margin
+    /// (`.arrow`) or floating action widget (`.pointingHand`) at `mouseUp`, while still rejecting
+    /// active resize or hand-pan cursors.
+    func isSelectionCursorPermitted(
+        _ category: CursorCategory,
+        initialCategory: CursorCategory?,
+        trigger: TriggerKind,
+        bundleIdentifier: String?
+    ) -> Bool {
+        if isSelectionCursorPermitted(category, trigger: trigger, bundleIdentifier: bundleIdentifier) {
+            return true
+        }
+        switch trigger {
+        case .drag, .multiClick, .shiftClick:
+            guard initialCategory == .iBeam else { return false }
+            switch category {
+            case .resize, .openHand, .closedHand:
+                return false
+            case .iBeam, .arrow, .pointingHand, .crosshair, .unknown:
+                return true
+            }
+        case .hold, .addressBar, .manual, .appleScript, .urlScheme:
+            return false
+        }
+    }
+}
+
 /// Classifies `NSCursor.currentSystem` and custom cursor snapshots into `CursorCategory`
 /// using standard system cursor image digests, extensible hash mappings, and geometric I-beam recognition.
 public final class CursorDetector: CursorDetecting, Sendable {

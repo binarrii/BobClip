@@ -172,6 +172,8 @@ public struct SelectionTriggerEvent: Codable, Sendable, Equatable, Hashable, Ide
     public var clickCount: Int
     public var timestamp: Date
     public var bundleIdentifier: String?
+    public var startLocation: ScreenPoint?
+    public var initialCursorCategory: CursorCategory?
 
     public init(
         id: UUID = UUID(),
@@ -181,7 +183,9 @@ public struct SelectionTriggerEvent: Codable, Sendable, Equatable, Hashable, Ide
         modifiers: ModifierFlags = [],
         clickCount: Int = 1,
         timestamp: Date = Date(),
-        bundleIdentifier: String? = nil
+        bundleIdentifier: String? = nil,
+        startLocation: ScreenPoint? = nil,
+        initialCursorCategory: CursorCategory? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -191,6 +195,8 @@ public struct SelectionTriggerEvent: Codable, Sendable, Equatable, Hashable, Ide
         self.clickCount = clickCount
         self.timestamp = timestamp
         self.bundleIdentifier = bundleIdentifier
+        self.startLocation = startLocation
+        self.initialCursorCategory = initialCursorCategory
     }
 }
 

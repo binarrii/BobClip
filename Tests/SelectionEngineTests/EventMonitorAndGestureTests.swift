@@ -1199,6 +1199,103 @@ final class EventMonitorAndGestureTests: XCTestCase {
         XCTAssertEqual(nonContaining.processIdentifier, 101)
     }
 
+    func testGestureDetectorRecordsStartLocationAndInitialOrMidDragIBeamCursor() throws {
+        let detector = SelectionGestureDetector(configuration: SelectionGestureDetector.Configuration())
+
+        // 1. Direct mouseDown with .iBeam -> mouseUp past text bounds preserves startLocation & .iBeam
+        let start1 = ScreenPoint(x: 180, y: 420)
+        let end1 = ScreenPoint(x: 680, y: 420)
+        _ = detector.process(.mouseDown(
+            location: start1,
+            timestamp: 100.0,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.antigravity",
+            cursorCategory: .iBeam
+        ))
+        _ = detector.process(.mouseDragged(
+            location: end1,
+            timestamp: 100.06,
+            modifiers: [],
+            cursorCategory: .arrow
+        ))
+        let out1 = detector.process(.mouseUp(
+            location: end1,
+            timestamp: 100.12,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.antigravity",
+            cursorCategory: .pointingHand
+        ))
+        let trigger1 = try XCTUnwrap(out1.trigger)
+        XCTAssertEqual(trigger1.kind, .drag)
+        XCTAssertEqual(trigger1.location, end1)
+        XCTAssertEqual(trigger1.startLocation, start1)
+        XCTAssertEqual(trigger1.initialCursorCategory, .iBeam)
+
+        // 2. Starting slightly in left margin (.arrow), crossing text (.iBeam on drag), releasing in right margin (.arrow)
+        let start2 = ScreenPoint(x: 90, y: 420)
+        let end2 = ScreenPoint(x: 700, y: 420)
+        _ = detector.process(.mouseDown(
+            location: start2,
+            timestamp: 200.0,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.antigravity",
+            cursorCategory: .arrow
+        ))
+        _ = detector.process(.mouseDragged(
+            location: ScreenPoint(x: 320, y: 420),
+            timestamp: 200.05,
+            modifiers: [],
+            cursorCategory: .iBeam
+        ))
+        let out2 = detector.process(.mouseUp(
+            location: end2,
+            timestamp: 200.12,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.antigravity",
+            cursorCategory: .arrow
+        ))
+        let trigger2 = try XCTUnwrap(out2.trigger)
+        XCTAssertEqual(trigger2.startLocation, start2)
+        XCTAssertEqual(trigger2.initialCursorCategory, .iBeam)
+
+        // 3. Async CGEventTap .cursorObserved matches downTimestamp and ignores stale timestamps
+        let start3 = ScreenPoint(x: 200, y: 300)
+        let end3 = ScreenPoint(x: 450, y: 300)
+        _ = detector.process(.mouseDown(
+            location: start3,
+            timestamp: 300.0,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.antigravity"
+        ))
+        _ = detector.process(.cursorObserved(category: .arrow, downTimestamp: 299.0)) // stale, ignored
+        _ = detector.process(.cursorObserved(category: .iBeam, downTimestamp: 300.0))
+        _ = detector.process(.mouseDragged(location: end3, timestamp: 300.08, modifiers: []))
+        let out3 = detector.process(.mouseUp(
+            location: end3,
+            timestamp: 300.15,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.antigravity"
+        ))
+        let trigger3 = try XCTUnwrap(out3.trigger)
+        XCTAssertEqual(trigger3.startLocation, start3)
+        XCTAssertEqual(trigger3.initialCursorCategory, .iBeam)
+
+        // 4. IPC round-trip preserves startLocation and initialCursorCategory
+        let encoded = try EventMonitorIPCMessage.encodeLine(.trigger(trigger1))
+        let decoded = try EventMonitorIPCMessage.decodeLine(encoded)
+        guard case .trigger(let roundTripped) = decoded else {
+            return XCTFail("Expected .trigger")
+        }
+        XCTAssertEqual(roundTripped.startLocation, start1)
+        XCTAssertEqual(roundTripped.initialCursorCategory, .iBeam)
+    }
+
     private func makeTempMockHelperScript(body: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("bobclip-mock-helper-\(UUID().uuidString)", isDirectory: true)

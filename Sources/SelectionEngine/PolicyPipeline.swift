@@ -223,10 +223,12 @@ public final class PolicyPipeline: PolicyEvaluating, Sendable {
 
         if !cursorDetector.isSelectionCursorPermitted(
             environment.cursorCategory,
+            initialCategory: environment.initialCursorCategory,
             trigger: trigger,
             bundleIdentifier: environment.bundleIdentifier
         ) {
-            let reason = "Cursor category \(environment.cursorCategory.rawValue) does not permit \(trigger.rawValue) in \(environment.bundleIdentifier ?? "unknown app")"
+            let initialDesc = environment.initialCursorCategory.map { " (initial=\($0.rawValue))" } ?? ""
+            let reason = "Cursor category \(environment.cursorCategory.rawValue)\(initialDesc) does not permit \(trigger.rawValue) in \(environment.bundleIdentifier ?? "unknown app")"
             stages.append(PolicyStageResult(stage: .probe, passed: false, reason: reason))
             return fail(reason: reason, manifest: AppPolicyManifest(bundleIdentifier: environment.bundleIdentifier), stages: stages)
         }

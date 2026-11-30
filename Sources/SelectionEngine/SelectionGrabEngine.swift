@@ -95,6 +95,16 @@ public protocol AccessibilityInspecting: Sendable {
         maxElementVisits: Int
     ) async -> AccessibilityProbeResult
 
+    func probeFocusedSelection(
+        processIdentifier: Int32?,
+        bundleIdentifier: String?,
+        mouseLocation: ScreenPoint?,
+        dragStartLocation: ScreenPoint?,
+        timeout: TimeInterval,
+        maxDepth: Int,
+        maxElementVisits: Int
+    ) async -> AccessibilityProbeResult
+
     func triggerEditCopyMenuItem(processIdentifier: Int32?) async -> Bool
 }
 
@@ -127,6 +137,26 @@ public extension AccessibilityInspecting {
         return await probeFocusedSelection(
             processIdentifier: processIdentifier,
             bundleIdentifier: bundleIdentifier,
+            timeout: timeout,
+            maxDepth: maxDepth,
+            maxElementVisits: maxElementVisits
+        )
+    }
+
+    func probeFocusedSelection(
+        processIdentifier: Int32?,
+        bundleIdentifier: String?,
+        mouseLocation: ScreenPoint?,
+        dragStartLocation: ScreenPoint?,
+        timeout: TimeInterval,
+        maxDepth: Int,
+        maxElementVisits: Int
+    ) async -> AccessibilityProbeResult {
+        _ = dragStartLocation
+        return await probeFocusedSelection(
+            processIdentifier: processIdentifier,
+            bundleIdentifier: bundleIdentifier,
+            mouseLocation: mouseLocation,
             timeout: timeout,
             maxDepth: maxDepth,
             maxElementVisits: maxElementVisits
@@ -268,6 +298,26 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         maxDepth: Int = 5,
         maxElementVisits: Int = 100
     ) async -> AccessibilityProbeResult {
+        await probeFocusedSelection(
+            processIdentifier: processIdentifier,
+            bundleIdentifier: bundleIdentifier,
+            mouseLocation: mouseLocation,
+            dragStartLocation: nil,
+            timeout: timeout,
+            maxDepth: maxDepth,
+            maxElementVisits: maxElementVisits
+        )
+    }
+
+    public func probeFocusedSelection(
+        processIdentifier: Int32?,
+        bundleIdentifier: String?,
+        mouseLocation: ScreenPoint?,
+        dragStartLocation: ScreenPoint?,
+        timeout: TimeInterval = 0.3,
+        maxDepth: Int = 5,
+        maxElementVisits: Int = 100
+    ) async -> AccessibilityProbeResult {
         guard AXIsProcessTrusted() else {
             return AccessibilityProbeResult()
         }
@@ -301,19 +351,30 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         // Read `AXEnhancedUserInterface` from the target application.
         var hasEnhancedAX = copyBoolAttribute(appElement, attribute: AXAttr.enhancedUserInterface) ?? false
 
-        // 1. Inspect focused UI element (plus its enclosing AXWebArea/ancestors and the hit element at
-        // `mouseLocation`) FIRST so menu-heavy apps and Chrome's deep toolbar/tab hierarchy never
-        // starve AXSelectedText / AXSelectedTextMarkerRange extraction.
+        // 1. Inspect focused UI element (plus its enclosing AXWebArea/ancestors and multi-point hit
+        // targets `[mouseLocation, dragStartLocation, midpoint]`) FIRST so menu-heavy apps, Chrome's
+        // deep toolbar/tab hierarchy, and out-of-bounds drag releases never starve selection extraction.
         var selectedElement: AXUIElement?
         var selectedText: String?
         var selectedRangeValue: AXValue?
         var selectedMarkerRange: CFTypeRef?
+        var sawSecureField = false
+
+        let candidatePoints = Self.hitTestCandidatePoints(
+            mouseLocation: mouseLocation,
+            dragStartLocation: dragStartLocation
+        )
 
         let probeSelectionCandidates: () -> FocusedExtraction? = {
             var fallbackFocused: FocusedExtraction?
+            var fallbackRole: String?
+            var visitedAncestors: [AXUIElement] = []
 
             if let focused = self.copyElementAttribute(appElement, attribute: AXAttr.focusedUIElement) {
                 AXUIElementSetMessagingTimeout(focused, Float(timeout))
+                if self.copyStringAttribute(focused, attribute: AXAttr.subrole) == "AXSecureTextField" {
+                    sawSecureField = true
+                }
                 let extracted = self.extractSelectedTextAndRange(from: focused)
                 if let text = extracted.text, !text.isEmpty {
                     return FocusedExtraction(
@@ -329,54 +390,65 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                     range: extracted.range,
                     markerRange: extracted.markerRange
                 )
+                fallbackRole = self.copyStringAttribute(focused, attribute: AXAttr.role)
                 // Walk up AXParent chain (e.g. focused AXLink/AXStaticText/AXGroup inside deep Chrome AXWebArea).
                 if let ancestorMatch = self.extractSelectedTextFromAncestors(
                     startingAt: focused,
                     maxHops: 64,
                     deadline: deadline,
-                    perElementTimeout: Float(timeout)
+                    perElementTimeout: Float(timeout),
+                    visitedAncestors: &visitedAncestors
                 ) {
                     return ancestorMatch
                 }
             }
 
-            // O(1) hit-test at the selection mouse coordinate — jumps straight into Chrome's AXWebArea
-            // bypassing 100+ tab-strip/toolbar/bookmark nodes.
-            if let mouseLocation, CFAbsoluteTimeGetCurrent() < deadline {
-                let quartzPt = ScreenCoordinateConverter.appKitToQuartz(point: mouseLocation)
+            // O(1) hit-test along `[mouseLocation, dragStartLocation, midpoint]` — jumps straight into
+            // Chrome/Electron AXWebArea and recovers when mouseUp drifted beyond text onto margins or
+            // floating selection overlays (e.g. `Quote` buttons).
+            for point in candidatePoints {
+                guard CFAbsoluteTimeGetCurrent() < deadline else { break }
+                let quartzPt = ScreenCoordinateConverter.appKitToQuartz(point: point)
                 var hitElement: AXUIElement?
-                if AXUIElementCopyElementAtPosition(
+                guard AXUIElementCopyElementAtPosition(
                     appElement,
                     Float(quartzPt.x),
                     Float(quartzPt.y),
                     &hitElement
-                ) == .success, let hit = hitElement {
-                    AXUIElementSetMessagingTimeout(hit, Float(timeout))
-                    let extracted = self.extractSelectedTextAndRange(from: hit)
-                    if let text = extracted.text, !text.isEmpty {
-                        return FocusedExtraction(
-                            element: hit,
-                            text: text,
-                            range: extracted.range,
-                            markerRange: extracted.markerRange
-                        )
-                    }
-                    if let ancestorMatch = self.extractSelectedTextFromAncestors(
-                        startingAt: hit,
-                        maxHops: 64,
-                        deadline: deadline,
-                        perElementTimeout: Float(timeout)
-                    ) {
-                        return ancestorMatch
-                    }
-                    if fallbackFocused == nil {
-                        fallbackFocused = FocusedExtraction(
-                            element: hit,
-                            text: nil,
-                            range: extracted.range,
-                            markerRange: extracted.markerRange
-                        )
-                    }
+                ) == .success, let hit = hitElement else {
+                    continue
+                }
+                AXUIElementSetMessagingTimeout(hit, Float(timeout))
+                if self.copyStringAttribute(hit, attribute: AXAttr.subrole) == "AXSecureTextField" {
+                    sawSecureField = true
+                }
+                let extracted = self.extractSelectedTextAndRange(from: hit)
+                if let text = extracted.text, !text.isEmpty {
+                    return FocusedExtraction(
+                        element: hit,
+                        text: text,
+                        range: extracted.range,
+                        markerRange: extracted.markerRange
+                    )
+                }
+                if let ancestorMatch = self.extractSelectedTextFromAncestors(
+                    startingAt: hit,
+                    maxHops: 64,
+                    deadline: deadline,
+                    perElementTimeout: Float(timeout),
+                    visitedAncestors: &visitedAncestors
+                ) {
+                    return ancestorMatch
+                }
+                let hitRole = self.copyStringAttribute(hit, attribute: AXAttr.role)
+                if fallbackFocused == nil || Self.shouldPreferHitFallback(currentFallbackRole: fallbackRole, candidateHitRole: hitRole) {
+                    fallbackFocused = FocusedExtraction(
+                        element: hit,
+                        text: nil,
+                        range: extracted.range,
+                        markerRange: extracted.markerRange
+                    )
+                    fallbackRole = hitRole
                 }
             }
 
@@ -486,7 +558,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         let target = selectedElement
         let role = target.flatMap { copyStringAttribute($0, attribute: AXAttr.role) }
         let subrole = target.flatMap { copyStringAttribute($0, attribute: AXAttr.subrole) }
-        let isSecure = (subrole == "AXSecureTextField")
+        let isSecure = sawSecureField || (subrole == "AXSecureTextField")
         let isEditable = determineEditable(element: target, role: role, capabilities: capabilities)
         let isAddressBar = detectAddressBar(element: target, role: role)
 
@@ -759,37 +831,93 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         return nil
     }
 
+    /// Computes ordered Accessibility hit-test points `[mouseLocation, dragStartLocation, midpoint]`,
+    /// omitting duplicate points for clicks/tiny movements and omitting midpoint for short drags.
+    internal static func hitTestCandidatePoints(
+        mouseLocation: ScreenPoint?,
+        dragStartLocation: ScreenPoint?,
+        minimumSeparation: Double = 4.0,
+        minimumMidpointSpan: Double = 12.0
+    ) -> [ScreenPoint] {
+        switch (mouseLocation, dragStartLocation) {
+        case let (end?, start?):
+            var points: [ScreenPoint] = [end]
+            let distance = hypot(end.x - start.x, end.y - start.y)
+            if distance >= minimumSeparation {
+                points.append(start)
+            }
+            if distance >= minimumMidpointSpan {
+                points.append(ScreenPoint(
+                    x: (start.x + end.x) / 2.0,
+                    y: (start.y + end.y) / 2.0
+                ))
+            }
+            return points
+        case let (end?, nil):
+            return [end]
+        case let (nil, start?):
+            return [start]
+        case (nil, nil):
+            return []
+        }
+    }
+
+    /// Returns `true` when `candidateHitRole` should replace `currentFallbackRole` as the fallback
+    /// probe element: upgrades `nil` or a blocked chrome role (e.g. a floating `AXButton` under
+    /// `mouseUp`) to a non-blocked content element hit at `dragStartLocation` or `midpoint`.
+    internal static func shouldPreferHitFallback(
+        currentFallbackRole: String?,
+        candidateHitRole: String?
+    ) -> Bool {
+        guard let candidateHitRole,
+              !BuiltInPolicyCatalog.blockedAXRoles.contains(candidateHitRole) else {
+            return false
+        }
+        guard let currentFallbackRole else {
+            return true
+        }
+        return BuiltInPolicyCatalog.blockedAXRoles.contains(currentFallbackRole)
+    }
+
     private func extractSelectedTextFromAncestors(
         startingAt element: AXUIElement,
         maxHops: Int,
         deadline: CFAbsoluteTime,
-        perElementTimeout: Float
+        perElementTimeout: Float,
+        visitedAncestors: inout [AXUIElement]
     ) -> FocusedExtraction? {
-        Self.findSelectionInAncestors(
-            startingAt: element,
-            maxHops: maxHops,
-            hasTimeRemaining: { CFAbsoluteTimeGetCurrent() < deadline },
-            parentOf: { node in
-                guard let parent = self.copyElementAttribute(node, attribute: AXAttr.parent) else {
-                    return nil
-                }
-                AXUIElementSetMessagingTimeout(parent, perElementTimeout)
-                return parent
-            },
-            roleOf: { node in
-                self.copyStringAttribute(node, attribute: AXAttr.role)
-            },
-            extractFrom: { node in
-                let extracted = self.extractSelectedTextAndRange(from: node)
-                guard let text = extracted.text, !text.isEmpty else { return nil }
-                return FocusedExtraction(
-                    element: node,
-                    text: text,
-                    range: extracted.range,
-                    markerRange: extracted.markerRange
-                )
+        var current = element
+        for _ in 0..<maxHops {
+            guard CFAbsoluteTimeGetCurrent() < deadline,
+                  let parent = copyElementAttribute(current, attribute: AXAttr.parent) else {
+                return nil
             }
-        )
+            if visitedAncestors.contains(where: { CFEqual($0, parent) }) {
+                return nil
+            }
+            visitedAncestors.append(parent)
+            AXUIElementSetMessagingTimeout(parent, perElementTimeout)
+            let role = copyStringAttribute(parent, attribute: AXAttr.role)
+            if role == "AXApplication" {
+                return nil
+            }
+            if role == nil || role.map({ Self.selectionCapableAncestorRoles.contains($0) }) == true {
+                let extracted = extractSelectedTextAndRange(from: parent)
+                if let text = extracted.text, !text.isEmpty {
+                    return FocusedExtraction(
+                        element: parent,
+                        text: text,
+                        range: extracted.range,
+                        markerRange: extracted.markerRange
+                    )
+                }
+            }
+            if role == "AXWindow" {
+                return nil
+            }
+            current = parent
+        }
+        return nil
     }
 
     private static let nonContentSubtreeRoles: Set<String> = [
@@ -1205,6 +1333,7 @@ public final class SelectionGrabEngine: SelectionGrabbing, Sendable {
             processIdentifier: environment.processIdentifier,
             bundleIdentifier: environment.bundleIdentifier,
             mouseLocation: environment.mouseLocation,
+            dragStartLocation: environment.mouseDownLocation,
             timeout: config.axTimeout,
             maxDepth: config.axSearchDepth,
             maxElementVisits: config.axElementVisitLimit
@@ -1219,12 +1348,17 @@ public final class SelectionGrabEngine: SelectionGrabbing, Sendable {
         let hasBrowserEnabledCopy = BuiltInPolicyCatalog.isKnownBrowser(bundleIdentifier: environment.bundleIdentifier)
             && probe.capabilities.hasEditCopyMenuItem
             && probe.capabilities.editCopyMenuItemEnabled
+        let hasIBeamDragEnabledCopy = (trigger == .drag)
+            && (environment.initialCursorCategory == .iBeam)
+            && probe.capabilities.hasEditCopyMenuItem
+            && probe.capabilities.editCopyMenuItemEnabled
 
         if let axRole = probe.axRole,
            trigger != .manual && trigger != .appleScript && trigger != .urlScheme {
             if BuiltInPolicyCatalog.blockedAXRoles.contains(axRole),
                !hasDirectSelectedText,
-               !hasBrowserEnabledCopy {
+               !hasBrowserEnabledCopy,
+               !hasIBeamDragEnabledCopy {
                 return nil
             }
             if BuiltInPolicyCatalog.isAppleBooks(bundleIdentifier: environment.bundleIdentifier),

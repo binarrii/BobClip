@@ -317,6 +317,154 @@ private enum HelperProbeSupport {
         }
         return value as? String
     }
+
+    @MainActor
+    private static var cachedSystemIBeamBitmaps: [Data]?
+
+    @MainActor
+    static func currentIBeamCursorCategory() -> CursorCategory? {
+        guard let current = NSCursor.currentSystem else { return nil }
+        if current === NSCursor.iBeam || current === NSCursor.iBeamCursorForVerticalLayout {
+            return .iBeam
+        }
+        if current === NSCursor.arrow { return .arrow }
+        if current === NSCursor.pointingHand { return .pointingHand }
+        if current === NSCursor.crosshair { return .crosshair }
+        if current === NSCursor.openHand { return .openHand }
+        if current === NSCursor.closedHand { return .closedHand }
+        if current === NSCursor.resizeLeft
+            || current === NSCursor.resizeRight
+            || current === NSCursor.resizeLeftRight
+            || current === NSCursor.resizeUp
+            || current === NSCursor.resizeDown
+            || current === NSCursor.resizeUpDown {
+            return .resize
+        }
+
+        if cachedSystemIBeamBitmaps == nil {
+            cachedSystemIBeamBitmaps = [NSCursor.iBeam, NSCursor.iBeamCursorForVerticalLayout]
+                .compactMap { renderCursorRGBA($0)?.rgba }
+        }
+        guard let rendered = renderCursorRGBA(current) else {
+            return nil
+        }
+        if let knownIBeams = cachedSystemIBeamBitmaps, knownIBeams.contains(rendered.rgba) {
+            return .iBeam
+        }
+        if looksLikeIBeam(
+            rgba: rendered.rgba,
+            width: rendered.width,
+            height: rendered.height,
+            hotSpot: rendered.hotSpot
+        ) {
+            return .iBeam
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func renderCursorRGBA(_ cursor: NSCursor) -> (rgba: Data, width: Int, height: Int, hotSpot: ScreenPoint)? {
+        let image = cursor.image
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0, width <= 256, height <= 256 else { return nil }
+
+        let bytesPerRow = width * 4
+        var buffer = Data(count: bytesPerRow * height)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        let ok = buffer.withUnsafeMutableBytes { rawBuffer -> Bool in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                      data: baseAddress,
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: bitmapInfo
+                  ) else {
+                return false
+            }
+            context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard ok else { return nil }
+        let scaleX = image.size.width > 0 ? Double(width) / Double(image.size.width) : 1.0
+        let scaleY = image.size.height > 0 ? Double(height) / Double(image.size.height) : 1.0
+        let hotSpot = ScreenPoint(
+            x: Double(cursor.hotSpot.x) * scaleX,
+            y: Double(cursor.hotSpot.y) * scaleY
+        )
+        return (buffer, width, height, hotSpot)
+    }
+
+    private static func looksLikeIBeam(rgba: Data, width: Int, height: Int, hotSpot: ScreenPoint) -> Bool {
+        guard width >= 6, height >= 8, rgba.count == width * height * 4 else { return false }
+        var minX = width
+        var maxX = -1
+        var minY = height
+        var maxY = -1
+        rgba.withUnsafeBytes { buffer in
+            let bytes = buffer.bindMemory(to: UInt8.self)
+            for y in 0..<height {
+                for x in 0..<width where bytes[(y * width + x) * 4 + 3] >= 40 {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return false }
+        let boxWidth = maxX - minX + 1
+        let boxHeight = maxY - minY + 1
+        guard boxHeight >= 8, boxHeight >= Int(Double(boxWidth) * 1.15) else { return false }
+
+        let boxCenterX = Double(minX + maxX) / 2.0
+        let boxCenterY = Double(minY + maxY) / 2.0
+        guard abs(hotSpot.x - boxCenterX) <= max(3.0, Double(boxWidth) * 0.45),
+              abs(hotSpot.y - boxCenterY) <= Double(boxHeight) * 0.45 else {
+            return false
+        }
+
+        let midStartY = minY + boxHeight / 4
+        let midEndY = maxY - boxHeight / 4
+        guard midEndY >= midStartY else { return false }
+        let maxAllowedStemSpan = max(3, Int(Double(boxWidth) * 0.55))
+        var qualifyingStemRows = 0
+        var totalMiddleRows = 0
+        var stemCenterDeviationSum = 0.0
+        rgba.withUnsafeBytes { buffer in
+            let bytes = buffer.bindMemory(to: UInt8.self)
+            for y in midStartY...midEndY {
+                totalMiddleRows += 1
+                var rowMinX = width
+                var rowMaxX = -1
+                for x in minX...maxX where bytes[(y * width + x) * 4 + 3] >= 40 {
+                    if x < rowMinX { rowMinX = x }
+                    if x > rowMaxX { rowMaxX = x }
+                }
+                guard rowMaxX >= rowMinX else { continue }
+                let rowSpan = rowMaxX - rowMinX + 1
+                let rowMid = Double(rowMinX + rowMaxX) / 2.0
+                if rowSpan <= maxAllowedStemSpan {
+                    qualifyingStemRows += 1
+                    stemCenterDeviationSum += abs(rowMid - boxCenterX)
+                }
+            }
+        }
+        guard totalMiddleRows > 0,
+              Double(qualifyingStemRows) / Double(totalMiddleRows) >= 0.75 else {
+            return false
+        }
+        let avgDeviation = stemCenterDeviationSum / Double(max(1, qualifyingStemRows))
+        return avgDeviation <= max(2.0, Double(boxWidth) * 0.30)
+    }
 }
 
 private final class HelperGestureTracker: @unchecked Sendable {
@@ -334,6 +482,8 @@ private final class HelperGestureTracker: @unchecked Sendable {
         var latestWindowBounds: ScreenRect?
         var maxDistance: Double = 0
         var sawDrag = false
+        var downCursorCategory: CursorCategory?
+        var sawIBeamDuringDrag = false
         var holdGeneration: UInt64 = 0
         var activeHoldGeneration: UInt64?
         var holdFired = false
@@ -366,7 +516,8 @@ private final class HelperGestureTracker: @unchecked Sendable {
         modifiers: ModifierFlags,
         bundleIdentifier: String?,
         windowBounds: ScreenRect?,
-        windowNumber: Int? = nil
+        windowNumber: Int? = nil,
+        cursorCategory: CursorCategory? = nil
     ) {
         let now = Date().timeIntervalSince1970
         let scheduled: (generation: UInt64, duration: TimeInterval)? = state.withLock { state in
@@ -382,6 +533,8 @@ private final class HelperGestureTracker: @unchecked Sendable {
             state.latestWindowBounds = windowBounds
             state.maxDistance = 0
             state.sawDrag = false
+            state.downCursorCategory = cursorCategory
+            state.sawIBeamDuringDrag = (cursorCategory == .iBeam)
             state.holdFired = false
             state.activeHoldGeneration = nil
 
@@ -399,13 +552,27 @@ private final class HelperGestureTracker: @unchecked Sendable {
         }
     }
 
-    func handleMouseDragged(location: ScreenPoint, modifiers: ModifierFlags, windowBounds: ScreenRect? = nil, windowNumber: Int? = nil) {
+    func handleMouseDragged(
+        location: ScreenPoint,
+        modifiers: ModifierFlags,
+        windowBounds: ScreenRect? = nil,
+        windowNumber: Int? = nil,
+        cursorCategory: CursorCategory? = nil
+    ) {
         let shouldCancelHold = state.withLock { state -> Bool in
             guard state.isMouseDown else { return false }
             let dist = hypot(location.x - state.downLocation.x, location.y - state.downLocation.y)
             state.maxDistance = max(state.maxDistance, dist)
             state.sawDrag = true
             state.downModifiers = modifiers
+            if let cursorCategory {
+                if state.downCursorCategory == nil {
+                    state.downCursorCategory = cursorCategory
+                }
+                if cursorCategory == .iBeam {
+                    state.sawIBeamDuringDrag = true
+                }
+            }
             if let windowBounds {
                 state.latestWindowBounds = windowBounds
                 if let windowNumber {
@@ -447,9 +614,11 @@ private final class HelperGestureTracker: @unchecked Sendable {
             }
 
             let effectiveBundle = bundleIdentifier ?? state.downBundleIdentifier
+            let downLocation = state.downLocation
+            let effectiveInitialCursor: CursorCategory? = state.sawIBeamDuringDrag ? .iBeam : state.downCursorCategory
             let dist = max(
                 state.maxDistance,
-                hypot(location.x - state.downLocation.x, location.y - state.downLocation.y)
+                hypot(location.x - downLocation.x, location.y - downLocation.y)
             )
             let elapsed = max(0, now - state.downTimestamp)
 
@@ -482,7 +651,9 @@ private final class HelperGestureTracker: @unchecked Sendable {
                         modifiers: modifiers,
                         clickCount: clickCount,
                         timestamp: Date(timeIntervalSince1970: now),
-                        bundleIdentifier: effectiveBundle
+                        bundleIdentifier: effectiveBundle,
+                        startLocation: downLocation,
+                        initialCursorCategory: effectiveInitialCursor
                     )
                 }
             }
@@ -495,7 +666,9 @@ private final class HelperGestureTracker: @unchecked Sendable {
                     modifiers: modifiers,
                     clickCount: effectiveClickCount,
                     timestamp: Date(timeIntervalSince1970: now),
-                    bundleIdentifier: effectiveBundle
+                    bundleIdentifier: effectiveBundle,
+                    startLocation: downLocation,
+                    initialCursorCategory: effectiveInitialCursor
                 )
             }
 
@@ -506,7 +679,9 @@ private final class HelperGestureTracker: @unchecked Sendable {
                     modifiers: modifiers,
                     clickCount: 1,
                     timestamp: Date(timeIntervalSince1970: now),
-                    bundleIdentifier: effectiveBundle
+                    bundleIdentifier: effectiveBundle,
+                    startLocation: downLocation,
+                    initialCursorCategory: effectiveInitialCursor
                 )
             }
 
@@ -517,7 +692,9 @@ private final class HelperGestureTracker: @unchecked Sendable {
                     modifiers: modifiers,
                     clickCount: 1,
                     timestamp: Date(timeIntervalSince1970: now),
-                    bundleIdentifier: effectiveBundle
+                    bundleIdentifier: effectiveBundle,
+                    startLocation: downLocation,
+                    initialCursorCategory: effectiveInitialCursor
                 )
             }
 
@@ -571,13 +748,16 @@ private final class HelperGestureTracker: @unchecked Sendable {
                 }
                 state.activeHoldGeneration = nil
                 state.holdFired = true
+                let effectiveInitialCursor: CursorCategory? = state.sawIBeamDuringDrag ? .iBeam : state.downCursorCategory
                 return SelectionTriggerEvent(
                     kind: .hold,
                     location: state.downLocation,
                     modifiers: state.downModifiers,
                     clickCount: 1,
                     timestamp: Date(timeIntervalSince1970: now),
-                    bundleIdentifier: state.downBundleIdentifier
+                    bundleIdentifier: state.downBundleIdentifier,
+                    startLocation: state.downLocation,
+                    initialCursorCategory: effectiveInitialCursor
                 )
             }
             if let event {
@@ -1200,14 +1380,61 @@ enum EventMonitorMain {
                 .otherMouseDown,
                 .scrollWheel
             ]
+            struct HelperDragCursorState: Sendable {
+                var sawIBeam = false
+                var lastSampleTimestamp: TimeInterval = 0
+            }
+            let dragCursorState = OSAllocatedUnfairLock(initialState: HelperDragCursorState())
+            let sampleCursorOnMainIfPossible: @Sendable () -> CursorCategory? = {
+                guard Thread.isMainThread else { return nil }
+                return MainActor.assumeIsolated {
+                    HelperProbeSupport.currentIBeamCursorCategory()
+                }
+            }
             let eventHandler: (NSEvent) -> Void = { event in
                 let eventType = event.type
                 let loc = ScreenPoint(NSEvent.mouseLocation)
                 let mods = mapNSFlags(event.modifierFlags)
                 let clicks = safeClickCount(for: event)
+                let timestamp = Date().timeIntervalSince1970
                 let frontmost = NSWorkspace.shared.frontmostApplication
                 let bundleId = frontmost?.bundleIdentifier
                 let pid = frontmost?.processIdentifier
+
+                let sampledCursor: CursorCategory?
+                switch eventType {
+                case .leftMouseDown:
+                    let current = sampleCursorOnMainIfPossible()
+                    dragCursorState.withLock { state in
+                        state.sawIBeam = (current == .iBeam)
+                        state.lastSampleTimestamp = timestamp
+                    }
+                    sampledCursor = current
+                case .leftMouseDragged:
+                    let shouldSample = dragCursorState.withLock { state -> Bool in
+                        guard !state.sawIBeam, timestamp - state.lastSampleTimestamp >= 0.04 else {
+                            return false
+                        }
+                        state.lastSampleTimestamp = timestamp
+                        return true
+                    }
+                    if shouldSample, let current = sampleCursorOnMainIfPossible() {
+                        if current == .iBeam {
+                            dragCursorState.withLock { $0.sawIBeam = true }
+                        }
+                        sampledCursor = current
+                    } else {
+                        sampledCursor = nil
+                    }
+                case .leftMouseUp:
+                    dragCursorState.withLock { state in
+                        state.sawIBeam = false
+                        state.lastSampleTimestamp = 0
+                    }
+                    sampledCursor = nil
+                default:
+                    sampledCursor = nil
+                }
 
                 tracker.eventQueue.async {
                     switch eventType {
@@ -1227,10 +1454,15 @@ enum EventMonitorMain {
                             modifiers: mods,
                             bundleIdentifier: target.bundleIdentifier,
                             windowBounds: windowInfo?.bounds,
-                            windowNumber: windowInfo?.windowNumber
+                            windowNumber: windowInfo?.windowNumber,
+                            cursorCategory: sampledCursor
                         )
                     case .leftMouseDragged:
-                        tracker.handleMouseDragged(location: loc, modifiers: mods)
+                        tracker.handleMouseDragged(
+                            location: loc,
+                            modifiers: mods,
+                            cursorCategory: sampledCursor
+                        )
                     case .leftMouseUp:
                         let windowInfo = HelperProbeSupport.windowInfoNear(
                             appKitPoint: loc,

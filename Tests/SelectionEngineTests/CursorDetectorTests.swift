@@ -93,6 +93,47 @@ final class CursorDetectorTests: XCTestCase {
         XCTAssertTrue(detector.isSelectionCursorPermitted(.crosshair, trigger: .appleScript, bundleIdentifier: "com.apple.TextEdit"))
     }
 
+    func testInitialIBeamPermitsOutOfBoundsArrowAndPointingHandReleaseInStrictApps() {
+        let detector = CursorDetector()
+        let strictApps = ["com.apple.TextEdit", "com.google.antigravity", "com.apple.finder"]
+
+        for bundleId in strictApps {
+            // Drag / multiClick / shiftClick that began on or crossed `.iBeam` passes even if mouseUp
+            // drifted into an empty margin (`.arrow`) or onto a floating widget (`.pointingHand`).
+            for trigger in [TriggerKind.drag, .multiClick, .shiftClick] {
+                XCTAssertTrue(
+                    detector.isSelectionCursorPermitted(.arrow, initialCategory: .iBeam, trigger: trigger, bundleIdentifier: bundleId),
+                    "Expected \(trigger) with initial .iBeam to permit .arrow in \(bundleId)"
+                )
+                XCTAssertTrue(
+                    detector.isSelectionCursorPermitted(.pointingHand, initialCategory: .iBeam, trigger: trigger, bundleIdentifier: bundleId),
+                    "Expected \(trigger) with initial .iBeam to permit .pointingHand in \(bundleId)"
+                )
+                // Active resize / pan cursors remain rejected even if initial cursor was .iBeam.
+                XCTAssertFalse(
+                    detector.isSelectionCursorPermitted(.resize, initialCategory: .iBeam, trigger: trigger, bundleIdentifier: bundleId)
+                )
+                XCTAssertFalse(
+                    detector.isSelectionCursorPermitted(.openHand, initialCategory: .iBeam, trigger: trigger, bundleIdentifier: bundleId)
+                )
+                XCTAssertFalse(
+                    detector.isSelectionCursorPermitted(.closedHand, initialCategory: .iBeam, trigger: trigger, bundleIdentifier: bundleId)
+                )
+            }
+
+            // Without explicit `.iBeam` initial cursor (e.g. Finder arrow drag or nil), strict rejection holds.
+            XCTAssertFalse(
+                detector.isSelectionCursorPermitted(.arrow, initialCategory: nil, trigger: .drag, bundleIdentifier: bundleId)
+            )
+            XCTAssertFalse(
+                detector.isSelectionCursorPermitted(.arrow, initialCategory: .arrow, trigger: .drag, bundleIdentifier: bundleId)
+            )
+            XCTAssertFalse(
+                detector.isSelectionCursorPermitted(.pointingHand, initialCategory: .unknown, trigger: .drag, bundleIdentifier: bundleId)
+            )
+        }
+    }
+
     @MainActor
     func testRetina2xCustomIBeamNSCursorHotSpotScalingAndDigestParity() throws {
         // Construct a 2x Retina NSCursor: 32x32pt image backed by a 64x64px bitmap,

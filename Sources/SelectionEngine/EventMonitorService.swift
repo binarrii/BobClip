@@ -18,14 +18,16 @@ public enum RawInputEvent: Sendable, Equatable {
         bundleIdentifier: String? = nil,
         windowBounds: ScreenRect? = nil,
         isAddressBarFocused: Bool = false,
-        windowNumber: Int? = nil
+        windowNumber: Int? = nil,
+        cursorCategory: CursorCategory? = nil
     )
     case mouseDragged(
         location: ScreenPoint,
         timestamp: TimeInterval,
         modifiers: ModifierFlags,
         windowBounds: ScreenRect? = nil,
-        windowNumber: Int? = nil
+        windowNumber: Int? = nil,
+        cursorCategory: CursorCategory? = nil
     )
     case mouseUp(
         location: ScreenPoint,
@@ -35,8 +37,10 @@ public enum RawInputEvent: Sendable, Equatable {
         bundleIdentifier: String? = nil,
         windowBounds: ScreenRect? = nil,
         isAddressBarFocused: Bool = false,
-        windowNumber: Int? = nil
+        windowNumber: Int? = nil,
+        cursorCategory: CursorCategory? = nil
     )
+    case cursorObserved(category: CursorCategory, downTimestamp: TimeInterval)
     case rightMouseDown(timestamp: TimeInterval)
     case otherMouseDown(timestamp: TimeInterval)
     case keyDown(timestamp: TimeInterval, modifiers: ModifierFlags)
@@ -160,6 +164,8 @@ public final class SelectionGestureDetector: Sendable {
         var latestWindowBounds: ScreenRect?
         var maxDistanceFromDown: Double = 0
         var sawDrag = false
+        var downCursorCategory: CursorCategory?
+        var sawIBeamDuringDrag = false
         var holdGeneration: UInt64 = 0
         var activeHoldGeneration: UInt64?
         var holdFired = false
@@ -201,7 +207,7 @@ public final class SelectionGestureDetector: Sendable {
         return state.withLock { state in
             let config = state.configOverride ?? fallbackConfig
             switch event {
-            case let .mouseDown(location, timestamp, clickCount, modifiers, bundleIdentifier, windowBounds, _, windowNumber):
+            case let .mouseDown(location, timestamp, clickCount, modifiers, bundleIdentifier, windowBounds, _, windowNumber, cursorCategory):
                 let cancelledGen = state.activeHoldGeneration
                 state.isMouseDown = true
                 state.downLocation = location
@@ -215,6 +221,8 @@ public final class SelectionGestureDetector: Sendable {
                 state.latestWindowBounds = windowBounds
                 state.maxDistanceFromDown = 0
                 state.sawDrag = false
+                state.downCursorCategory = cursorCategory
+                state.sawIBeamDuringDrag = (cursorCategory == .iBeam)
                 state.holdFired = false
                 state.activeHoldGeneration = nil
 
@@ -238,12 +246,20 @@ public final class SelectionGestureDetector: Sendable {
                     cancelledHoldGeneration: cancelledGen
                 )
 
-            case let .mouseDragged(location, _, modifiers, windowBounds, windowNumber):
+            case let .mouseDragged(location, _, modifiers, windowBounds, windowNumber, cursorCategory):
                 guard state.isMouseDown else { return GestureProcessOutput() }
                 let distance = hypot(location.x - state.downLocation.x, location.y - state.downLocation.y)
                 state.maxDistanceFromDown = max(state.maxDistanceFromDown, distance)
                 state.sawDrag = true
                 state.downModifiers = modifiers
+                if let cursorCategory {
+                    if state.downCursorCategory == nil {
+                        state.downCursorCategory = cursorCategory
+                    }
+                    if cursorCategory == .iBeam {
+                        state.sawIBeamDuringDrag = true
+                    }
+                }
                 if let windowBounds {
                     state.latestWindowBounds = windowBounds
                     if let windowNumber {
@@ -259,7 +275,19 @@ public final class SelectionGestureDetector: Sendable {
 
                 return GestureProcessOutput(cancelledHoldGeneration: cancelledGen)
 
-            case let .mouseUp(location, timestamp, clickCount, modifiers, bundleIdentifier, windowBounds, isAddressBarFocused, windowNumber):
+            case let .cursorObserved(category, downTimestamp):
+                guard state.isMouseDown, state.downTimestamp == downTimestamp else {
+                    return GestureProcessOutput()
+                }
+                if state.downCursorCategory == nil {
+                    state.downCursorCategory = category
+                }
+                if category == .iBeam {
+                    state.sawIBeamDuringDrag = true
+                }
+                return GestureProcessOutput()
+
+            case let .mouseUp(location, timestamp, clickCount, modifiers, bundleIdentifier, windowBounds, isAddressBarFocused, windowNumber, _):
                 let cancelledGen = state.activeHoldGeneration
                 state.activeHoldGeneration = nil
 
@@ -269,7 +297,9 @@ public final class SelectionGestureDetector: Sendable {
                 state.isMouseDown = false
 
                 let effectiveBundleId = bundleIdentifier ?? state.downBundleIdentifier
-                let finalDistance = hypot(location.x - state.downLocation.x, location.y - state.downLocation.y)
+                let downLocation = state.downLocation
+                let effectiveInitialCursor: CursorCategory? = state.sawIBeamDuringDrag ? .iBeam : state.downCursorCategory
+                let finalDistance = hypot(location.x - downLocation.x, location.y - downLocation.y)
                 let maxDistance = max(state.maxDistanceFromDown, finalDistance)
                 let elapsed = max(0, timestamp - state.downTimestamp)
                 let upWindowBounds = windowBounds ?? state.latestWindowBounds
@@ -322,7 +352,9 @@ public final class SelectionGestureDetector: Sendable {
                             modifiers: modifiers,
                             clickCount: clickCount,
                             timestamp: Date(timeIntervalSince1970: timestamp),
-                            bundleIdentifier: effectiveBundleId
+                            bundleIdentifier: effectiveBundleId,
+                            startLocation: downLocation,
+                            initialCursorCategory: effectiveInitialCursor
                         )
                         return GestureProcessOutput(trigger: trigger, cancelledHoldGeneration: cancelledGen)
                     }
@@ -339,7 +371,9 @@ public final class SelectionGestureDetector: Sendable {
                         modifiers: modifiers,
                         clickCount: effectiveClickCount,
                         timestamp: Date(timeIntervalSince1970: timestamp),
-                        bundleIdentifier: effectiveBundleId
+                        bundleIdentifier: effectiveBundleId,
+                        startLocation: downLocation,
+                        initialCursorCategory: effectiveInitialCursor
                     )
                     return GestureProcessOutput(trigger: trigger, cancelledHoldGeneration: cancelledGen)
                 }
@@ -355,7 +389,9 @@ public final class SelectionGestureDetector: Sendable {
                         modifiers: modifiers,
                         clickCount: 1,
                         timestamp: Date(timeIntervalSince1970: timestamp),
-                        bundleIdentifier: effectiveBundleId
+                        bundleIdentifier: effectiveBundleId,
+                        startLocation: downLocation,
+                        initialCursorCategory: effectiveInitialCursor
                     )
                     return GestureProcessOutput(trigger: trigger, cancelledHoldGeneration: cancelledGen)
                 }
@@ -371,7 +407,9 @@ public final class SelectionGestureDetector: Sendable {
                         modifiers: modifiers,
                         clickCount: 1,
                         timestamp: Date(timeIntervalSince1970: timestamp),
-                        bundleIdentifier: effectiveBundleId
+                        bundleIdentifier: effectiveBundleId,
+                        startLocation: downLocation,
+                        initialCursorCategory: effectiveInitialCursor
                     )
                     return GestureProcessOutput(trigger: trigger, cancelledHoldGeneration: cancelledGen)
                 }
@@ -413,13 +451,16 @@ public final class SelectionGestureDetector: Sendable {
 
             state.activeHoldGeneration = nil
             state.holdFired = true
+            let effectiveInitialCursor: CursorCategory? = state.sawIBeamDuringDrag ? .iBeam : state.downCursorCategory
             return SelectionTriggerEvent(
                 kind: .hold,
                 location: state.downLocation,
                 modifiers: state.downModifiers,
                 clickCount: 1,
                 timestamp: Date(timeIntervalSince1970: timestamp),
-                bundleIdentifier: state.downBundleIdentifier
+                bundleIdentifier: state.downBundleIdentifier,
+                startLocation: state.downLocation,
+                initialCursorCategory: effectiveInitialCursor
             )
         }
     }
@@ -1292,6 +1333,12 @@ internal struct TapDisableTracker: Sendable {
 
 /// In-process global input monitor using `CGEvent` tap with `NSEvent` global monitor fallback.
 public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked Sendable {
+    private struct DragCursorSampleState: Sendable {
+        var sawIBeam = false
+        var lastSampleTimestamp: TimeInterval = 0
+        var activeDownTimestamp: TimeInterval?
+    }
+
     private struct CapturedCGEvent: Sendable {
         let type: CGEventType
         let quartzLocation: CGPoint
@@ -1302,15 +1349,21 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
 
     private final class TapBox: @unchecked Sendable {
         let onEvent: @Sendable (RawInputEvent) -> Void
+        let cursorCategoryProvider: @MainActor @Sendable () -> CursorCategory
         let dispatchQueue = DispatchQueue(label: "com.bobclip.event-tap.dispatch")
         private let lock = NSLock()
+        private let dragSampleState = OSAllocatedUnfairLock(initialState: DragCursorSampleState())
         private var tapDisableTracker = TapDisableTracker()
         var tap: CFMachPort?
         var source: CFRunLoopSource?
         var runLoop: CFRunLoop?
 
-        init(onEvent: @escaping @Sendable (RawInputEvent) -> Void) {
+        init(
+            onEvent: @escaping @Sendable (RawInputEvent) -> Void,
+            cursorCategoryProvider: @escaping @MainActor @Sendable () -> CursorCategory
+        ) {
             self.onEvent = onEvent
+            self.cursorCategoryProvider = cursorCategoryProvider
         }
 
         func setTap(_ port: CFMachPort?, source: CFRunLoopSource?) {
@@ -1418,9 +1471,59 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
 
         func enqueueCGEvent(_ captured: CapturedCGEvent) {
             let handler = onEvent
+            let sampleDownTimestamp: TimeInterval?
+            switch captured.type {
+            case .leftMouseDown:
+                dragSampleState.withLock { state in
+                    state.sawIBeam = false
+                    state.lastSampleTimestamp = captured.timestamp
+                    state.activeDownTimestamp = captured.timestamp
+                }
+                sampleDownTimestamp = captured.timestamp
+            case .leftMouseDragged:
+                sampleDownTimestamp = dragSampleState.withLock { state -> TimeInterval? in
+                    guard let downTs = state.activeDownTimestamp,
+                          !state.sawIBeam,
+                          captured.timestamp - state.lastSampleTimestamp >= 0.04 else {
+                        return nil
+                    }
+                    state.lastSampleTimestamp = captured.timestamp
+                    return downTs
+                }
+            case .leftMouseUp:
+                dragSampleState.withLock { state in
+                    state.sawIBeam = false
+                    state.lastSampleTimestamp = 0
+                    state.activeDownTimestamp = nil
+                }
+                sampleDownTimestamp = nil
+            default:
+                sampleDownTimestamp = nil
+            }
+
             dispatchQueue.async {
                 if let raw = InProcessEventMonitorBackend.buildRawEvent(from: captured) {
                     handler(raw)
+                }
+            }
+
+            if let downTimestamp = sampleDownTimestamp {
+                let provider = cursorCategoryProvider
+                let queue = dispatchQueue
+                let sampleState = dragSampleState
+                Task { @MainActor in
+                    let sampled = provider()
+                    let stillActive = sampleState.withLock { state -> Bool in
+                        guard state.activeDownTimestamp == downTimestamp else { return false }
+                        if sampled == .iBeam {
+                            state.sawIBeam = true
+                        }
+                        return true
+                    }
+                    guard stillActive else { return }
+                    queue.async {
+                        handler(.cursorObserved(category: sampled, downTimestamp: downTimestamp))
+                    }
                 }
             }
         }
@@ -1442,6 +1545,7 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
     private var privilegedCapture = false
     private let preferNSEventMonitor: Bool
     private let accessibilityTrustProvider: @Sendable () -> Bool
+    private let cursorCategoryProvider: @MainActor @Sendable () -> CursorCategory
     private let cgTapInstallerOverride: (@Sendable (@escaping @Sendable (RawInputEvent) -> Void) -> Bool)?
     private let nsMonitorInstallerOverride: (@MainActor @Sendable (@escaping @Sendable (RawInputEvent) -> Void) -> Bool)?
     private let fallbackDispatchQueue = DispatchQueue(label: "com.bobclip.ns-event-fallback.dispatch")
@@ -1456,10 +1560,17 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
 
     public init(
         preferNSEventMonitor: Bool = true,
-        accessibilityTrustProvider: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() }
+        accessibilityTrustProvider: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() },
+        cursorCategoryProvider: (@MainActor @Sendable () -> CursorCategory)? = nil
     ) {
         self.preferNSEventMonitor = preferNSEventMonitor
         self.accessibilityTrustProvider = accessibilityTrustProvider
+        if let cursorCategoryProvider {
+            self.cursorCategoryProvider = cursorCategoryProvider
+        } else {
+            let defaultDetector = CursorDetector()
+            self.cursorCategoryProvider = { defaultDetector.currentCursorCategory() }
+        }
         self.cgTapInstallerOverride = nil
         self.nsMonitorInstallerOverride = nil
     }
@@ -1467,11 +1578,18 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
     internal init(
         preferNSEventMonitor: Bool = true,
         accessibilityTrustProvider: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() },
+        cursorCategoryProvider: (@MainActor @Sendable () -> CursorCategory)? = nil,
         cgTapInstaller: (@Sendable (@escaping @Sendable (RawInputEvent) -> Void) -> Bool)? = nil,
         nsMonitorInstaller: (@MainActor @Sendable (@escaping @Sendable (RawInputEvent) -> Void) -> Bool)? = nil
     ) {
         self.preferNSEventMonitor = preferNSEventMonitor
         self.accessibilityTrustProvider = accessibilityTrustProvider
+        if let cursorCategoryProvider {
+            self.cursorCategoryProvider = cursorCategoryProvider
+        } else {
+            let defaultDetector = CursorDetector()
+            self.cursorCategoryProvider = { defaultDetector.currentCursorCategory() }
+        }
         self.cgTapInstallerOverride = cgTapInstaller
         self.nsMonitorInstallerOverride = nsMonitorInstaller
     }
@@ -1573,7 +1691,7 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
             | (1 << CGEventType.otherMouseDown.rawValue)
             | (1 << CGEventType.scrollWheel.rawValue)
 
-        let box = TapBox(onEvent: onRawEvent)
+        let box = TapBox(onEvent: onRawEvent, cursorCategoryProvider: cursorCategoryProvider)
         let userInfo = Unmanaged.passUnretained(box).toOpaque()
         let callback: CGEventTapCallBack = { _, type, cgEvent, userInfo -> Unmanaged<CGEvent>? in
             guard let userInfo else { return Unmanaged.passUnretained(cgEvent) }
@@ -1668,6 +1786,14 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
         ]
 
         let queue = fallbackDispatchQueue
+        let cursorProvider = cursorCategoryProvider
+        let dragSampleState = OSAllocatedUnfairLock(initialState: DragCursorSampleState())
+        let sampleCursorOnMainIfPossible: @Sendable () -> CursorCategory? = {
+            guard Thread.isMainThread else { return nil }
+            return MainActor.assumeIsolated {
+                cursorProvider()
+            }
+        }
         let handler: (NSEvent) -> Void = { event in
             let eventType = event.type
             let appKitPoint = ScreenPoint(NSEvent.mouseLocation)
@@ -1679,6 +1805,43 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
             let bundleId = frontmost?.bundleIdentifier
             let pid = frontmost?.processIdentifier
 
+            let sampledCursor: CursorCategory?
+            switch eventType {
+            case .leftMouseDown:
+                let current = sampleCursorOnMainIfPossible()
+                dragSampleState.withLock { state in
+                    state.sawIBeam = (current == .iBeam)
+                    state.lastSampleTimestamp = timestamp
+                    state.activeDownTimestamp = timestamp
+                }
+                sampledCursor = current
+            case .leftMouseDragged:
+                let shouldSample = dragSampleState.withLock { state -> Bool in
+                    guard !state.sawIBeam, timestamp - state.lastSampleTimestamp >= 0.04 else {
+                        return false
+                    }
+                    state.lastSampleTimestamp = timestamp
+                    return true
+                }
+                if shouldSample, let current = sampleCursorOnMainIfPossible() {
+                    if current == .iBeam {
+                        dragSampleState.withLock { $0.sawIBeam = true }
+                    }
+                    sampledCursor = current
+                } else {
+                    sampledCursor = nil
+                }
+            case .leftMouseUp:
+                dragSampleState.withLock { state in
+                    state.sawIBeam = false
+                    state.lastSampleTimestamp = 0
+                    state.activeDownTimestamp = nil
+                }
+                sampledCursor = nil
+            default:
+                sampledCursor = nil
+            }
+
             queue.async {
                 if let mapped = Self.buildRawEventFromAppKit(
                     type: eventType,
@@ -1687,7 +1850,8 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
                     clickCount: clickCount,
                     timestamp: timestamp,
                     bundleIdentifier: bundleId,
-                    processIdentifier: pid
+                    processIdentifier: pid,
+                    cursorCategory: sampledCursor
                 ) {
                     onRawEvent(mapped)
                 }
@@ -1853,7 +2017,8 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
         clickCount: Int,
         timestamp: TimeInterval,
         bundleIdentifier: String?,
-        processIdentifier: Int32?
+        processIdentifier: Int32?,
+        cursorCategory: CursorCategory? = nil
     ) -> RawInputEvent? {
         switch type {
         case .leftMouseDown:
@@ -1874,14 +2039,16 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
                 bundleIdentifier: target.bundleIdentifier,
                 windowBounds: windowInfo?.bounds,
                 isAddressBarFocused: false,
-                windowNumber: windowInfo?.windowNumber
+                windowNumber: windowInfo?.windowNumber,
+                cursorCategory: cursorCategory
             )
         case .leftMouseDragged:
             return .mouseDragged(
                 location: location,
                 timestamp: timestamp,
                 modifiers: modifiers,
-                windowBounds: nil
+                windowBounds: nil,
+                cursorCategory: cursorCategory
             )
         case .leftMouseUp:
             let windowInfo = windowInfoNear(appKitPoint: location, preferredPID: processIdentifier)

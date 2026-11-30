@@ -2348,6 +2348,81 @@ final class BobClipEndToEndTests: XCTestCase {
         XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
         XCTAssertFalse(eventMonitor.hasPrivilegedEventAccess)
     }
+
+    func testOutOfBoundsDragInUncataloguedAppRecoversSelectionAndPresentsPopup() async throws {
+        final class OutOfBoundsAXInspector: AccessibilityInspecting, @unchecked Sendable {
+            func probeFocusedSelection(
+                processIdentifier: Int32?,
+                timeout: TimeInterval,
+                maxDepth: Int,
+                maxElementVisits: Int
+            ) async -> AccessibilityProbeResult {
+                AccessibilityProbeResult()
+            }
+
+            func probeFocusedSelection(
+                processIdentifier: Int32?,
+                bundleIdentifier: String?,
+                mouseLocation: ScreenPoint?,
+                dragStartLocation: ScreenPoint?,
+                timeout: TimeInterval,
+                maxDepth: Int,
+                maxElementVisits: Int
+            ) async -> AccessibilityProbeResult {
+                // Simulate mouseUp landing outside the text box on a floating `Quote` button (x=680),
+                // while dragStartLocation (x=210) lies inside the selected heading text.
+                if let start = dragStartLocation, start.x >= 180, start.x <= 500 {
+                    return AccessibilityProbeResult(
+                        selectedText: "为什么浏览器和部分编辑器又不拦截箭头光标？",
+                        selectionBounds: ScreenRect(x: 180, y: 400, width: 320, height: 24),
+                        axRole: "AXWebArea",
+                        capabilities: AccessibilityCapabilities(canCopy: true)
+                    )
+                }
+                return AccessibilityProbeResult(
+                    selectedText: nil,
+                    axRole: "AXButton",
+                    capabilities: AccessibilityCapabilities(canCopy: false)
+                )
+            }
+
+            func triggerEditCopyMenuItem(processIdentifier: Int32?) async -> Bool { false }
+        }
+
+        let suite = "com.bobclip.integration.outofbounds.\(UUID().uuidString)"
+        // Live cursor at mouseUp has reverted to `.pointingHand` over the app's floating `Quote` button.
+        let stubCursor = StubCursorDetector(category: .pointingHand)
+        let grabber = SelectionGrabEngine(
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibility: OutOfBoundsAXInspector()
+        )
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            cursorDetector: stubCursor,
+            selectionGrabber: grabber,
+            accessibilityTrustProvider: { true }
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        let trigger = SelectionTriggerEvent(
+            kind: .drag,
+            location: ScreenPoint(x: 680, y: 412),
+            bundleIdentifier: "com.google.antigravity",
+            startLocation: ScreenPoint(x: 210, y: 412),
+            initialCursorCategory: .iBeam
+        )
+        await coordinator.handleTriggerEvent(trigger)
+
+        XCTAssertTrue(coordinator.popupController.isVisible)
+        XCTAssertEqual(coordinator.lastSelectionContext?.text, "为什么浏览器和部分编辑器又不拦截箭头光标？")
+        XCTAssertEqual(coordinator.lastSelectionContext?.environment.initialCursorCategory, .iBeam)
+        XCTAssertEqual(coordinator.lastSelectionContext?.environment.mouseDownLocation, ScreenPoint(x: 210, y: 412))
+    }
 }
 
 private final class AccessibilityPromptCounters: @unchecked Sendable {
