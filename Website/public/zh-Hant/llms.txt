@@ -11,7 +11,7 @@
 
 ## 核心特色
 
-- 版本：1.0.3 (build 4)
+- 版本：1.0.4 (build 5)
 - 全系統原生劃詞懸浮操作列，支援雙擊選字、拖曳選取、Shift+點擊、長按選區及瀏覽器網址列觸發。
 - 開箱內建 8 項核心動作（複製 / 按住 Shift 純文字複製、剪下、貼上、辭典查詢、開啟連結、在 Finder 中顯示、網頁搜尋、檢查拼字）與 NextAI 翻譯。
 - 支援 .bobclipextz 擴充套件及 #bobclip 內嵌 YAML/JavaScript 片段，透過 BOBCLIP_TEXT 環境變數讀取選取文字。
@@ -25,9 +25,9 @@
 - [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/)
 - [BobClip 完整技術參考](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
 - [使用說明](https://github.com/binarrii/BobClip/blob/main/docs/readmes/README.zh-Hant.md)
-- [下載 BobClip](https://github.com/binarrii/BobClip/releases/download/v1.0.3/BobClip-1.0.3-universal.dmg)
-- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.0.3/SHA256SUMS.txt)
-- [更新說明](https://github.com/binarrii/BobClip/releases/tag/v1.0.3)
+- [下載 BobClip](https://github.com/binarrii/BobClip/releases/download/v1.0.4/BobClip-1.0.4-universal.dmg)
+- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.0.4/SHA256SUMS.txt)
+- [更新說明](https://github.com/binarrii/BobClip/releases/tag/v1.0.4)
 - [檢視 GitHub 原始碼](https://github.com/binarrii/BobClip)
 - [回報問題](https://github.com/binarrii/BobClip/issues)
 - [支持我](https://ko-fi.com/angelasimmons)

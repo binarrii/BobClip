@@ -91,7 +91,7 @@
   "rules_browsers_val": "Address bar & domain triggers enabled",
   "rules_hotkey": "Global re-trigger hotkey",
   "rules_hotkey_val": "Configurable in Settings",
-  "about_version": "Version: 1.0.3 (4)",
+  "about_version": "Version: 1.0.4 (5)",
   "about_website_label": "Website:",
   "about_github_label": "GitHub:",
   "extensions_title": "BobClip extensions in any script",
@@ -145,7 +145,7 @@
   "geo_architecture_heading": "Architecture & privacy model",
   "geo_faq_heading": "Frequently asked questions",
   "geo_specs": [
-    "Version: 1.0.3 (build 4)",
+    "Version: 1.0.4 (build 5)",
     "Bundle Identifier: com.bobclip.app",
     "XPC Service: com.bobclip.app.script-runner (BobClipScriptRunner.xpc)",
     "Event Helper: BobClipEventMonitor",

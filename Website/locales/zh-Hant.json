@@ -91,7 +91,7 @@
   "rules_browsers_val": "支援網址列與網站網域條件觸發",
   "rules_hotkey": "全域快捷鍵",
   "rules_hotkey_val": "可於設定中自訂",
-  "about_version": "版本：1.0.3 (4)",
+  "about_version": "版本：1.0.4 (5)",
   "about_website_label": "網站：",
   "about_github_label": "GitHub：",
   "extensions_title": "以腳本擴充 BobClip",
@@ -145,7 +145,7 @@
   "geo_architecture_heading": "模組架構與隱私模型",
   "geo_faq_heading": "常見問題解答",
   "geo_specs": [
-    "版本：1.0.3 (build 4)",
+    "版本：1.0.4 (build 5)",
     "Bundle Identifier：com.bobclip.app",
     "XPC 服務：com.bobclip.app.script-runner (BobClipScriptRunner.xpc)",
     "事件監控輔助程式：BobClipEventMonitor",
