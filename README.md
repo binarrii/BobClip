@@ -14,6 +14,14 @@
 - **Multilingual & Highly Customizable**: Full UI localization in English, Español, 简体中文, and 繁體中文, with configurable themes, popup sizes, corner radius, global hotkeys, and per-app / per-website exclusion or inclusion rules.
 - **Safe Non-Blocking Event Monitoring**: Prefers pure asynchronous non-blocking `NSEvent` global monitors without installing blocking input taps, tears down privileged monitors immediately if permissions are revoked, and provides live permission status sync plus one-click permission reset.
 
+## Installation
+
+Download the latest Universal DMG (`BobClip-1.0.0-universal.dmg`, Apple silicon & Intel, `macOS 13.5+`) from [GitHub Releases](https://github.com/binarrii/BobClip/releases/latest) or the official website at [bobclip.skyviiew.com](https://bobclip.skyviiew.com/).
+
+1. Open the downloaded `.dmg` and drag **BobClip** to **Applications**.
+2. Grant **Accessibility** permission in **System Settings → Privacy & Security → Accessibility** when prompted.
+3. GitHub releases use ad-hoc signing without Apple notarization. If macOS blocks first launch, open **System Settings → Privacy & Security → Open Anyway** ([Apple guidance](https://support.apple.com/102445)).
+
 ## Module Architecture
 
 BobClip is structured into decoupled Swift 6 modules built against shared protocols and models in `BobClipCore`:
@@ -59,6 +67,8 @@ swift test --filter BobClipCoreTests
 ```bash
 xcodegen generate
 xcodebuild -project BobClip.xcodeproj -scheme BobClip -configuration Release CODE_SIGNING_ALLOWED=NO build
+# Or build the universal (arm64 + x86_64) ad-hoc signed Release app bundle:
+./Scripts/build-release.sh
 ```
 
 ## License & Notes

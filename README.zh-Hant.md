@@ -14,6 +14,14 @@
 - **多語言與高度自訂**：介面完整支援繁體中文（香港／台灣）、簡體中文、English 及 Español，並提供主題外觀、尺寸、圓角、全域快捷鍵，以及應用程式與網站黑白名單規則。
 - **安全與權限防護**：優先使用純非同步非阻塞的 `NSEvent` 全域監聽，不建立阻塞式事件掛鉤；當系統權限遭撤銷時立即清理並降級監聽，同時支援權限狀態即時同步與一鍵重設授權。
 
+## 下載與安裝
+
+前往 [GitHub Releases](https://github.com/binarrii/BobClip/releases/latest) 或官方網站 [bobclip.skyviiew.com](https://bobclip.skyviiew.com/) 下載通用安裝檔（`BobClip-1.0.0-universal.dmg`，相容 Apple 晶片與 Intel，`macOS 13.5+`）：
+
+1. 開啟下載的 `.dmg` 映像檔，將 **BobClip** 拖曳至 **Applications（應用程式）**。
+2. 首次執行時請依提示前往 **系統設定 → 隱私權與安全性 → 輔助使用** 授予權限。
+3. GitHub 釋出版本採用本機臨時簽署（ad-hoc），未經 Apple 公證；若首次開啟遭系統阻擋，請前往 **系統設定 → 隱私權與安全性 → 強制打開**（[Apple 官方指南](https://support.apple.com/zh-tw/102445)）。
+
 ## 模組架構
 
 BobClip 採用分層式 Swift 6 模組化架構，各子系統透過 `BobClipCore` 的協定與資料模型解耦：
@@ -59,6 +67,8 @@ swift test --filter BobClipCoreTests
 ```bash
 xcodegen generate
 xcodebuild -project BobClip.xcodeproj -scheme BobClip -configuration Release CODE_SIGNING_ALLOWED=NO build
+# 或一鍵建置通用（arm64 + x86_64）ad-hoc 簽署 Release 應用程式：
+./Scripts/build-release.sh
 ```
 
 ## 開源授權與說明
