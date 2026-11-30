@@ -80,10 +80,11 @@ for (const entry of locales) {
 
   assert.equal(org.name, 'Skyviiew');
   assert.equal(app.name, 'BobClip');
-  assert.equal(app.softwareVersion, '0.1.0');
+  assert.equal(app.softwareVersion, '1.0.0');
+  assert.equal(app.fileSize, '11260566 bytes');
   assert.equal(app.inLanguage.length, 4);
-  assert.equal(app.downloadUrl, 'https://github.com/binarrii/BobClip/releases/latest');
-  assert.equal(app.releaseNotes, 'https://github.com/binarrii/BobClip/releases');
+  assert.equal(app.downloadUrl, 'https://github.com/binarrii/BobClip/releases/download/v1.0.0/BobClip-1.0.0-universal.dmg');
+  assert.equal(app.releaseNotes, 'https://github.com/binarrii/BobClip/releases/tag/v1.0.0');
   assert.equal(app.offers.price, '0');
   assert.equal(app.offers.priceCurrency, 'USD');
   assert.equal(app.featureList.length, 6);
@@ -136,6 +137,7 @@ for (const entry of locales) {
   assert.equal(manifest.start_url, m.path);
   for (const doc of [geo, geoFull]) {
     assert.ok(doc.includes(app.downloadUrl));
+    assert.ok(doc.includes('https://github.com/binarrii/BobClip/releases/download/v1.0.0/SHA256SUMS.txt'));
     assert.ok(doc.includes('https://ko-fi.com/angelasimmons'));
     assert.ok(!forbiddenBrandPattern.test(doc));
     for (const edition of locales) {

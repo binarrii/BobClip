@@ -10,11 +10,14 @@ const origin = 'https://bobclip.skyviiew.com';
 const repo = 'https://github.com/binarrii/BobClip';
 const kofiHandle = 'angelasimmons';
 const kofiUrl = 'https://ko-fi.com/angelasimmons';
-const version = '0.1.0';
+const version = '1.0.0';
 const build = 1;
+const dmgBytes = 11260566;
 const lastModified = '2026-11-29';
-const release = `${repo}/releases`;
-const download = `${repo}/releases/latest`;
+const release = `${repo}/releases/tag/v${version}`;
+const releaseAssets = `${repo}/releases/download/v${version}`;
+const download = `${releaseAssets}/BobClip-${version}-universal.dmg`;
+const checksums = `${releaseAssets}/SHA256SUMS.txt`;
 const appIcon = `${origin}/media/app-icon.png`;
 const languageTags = locales.map(locale => locale.lang);
 const routes = Object.fromEntries(locales.map(locale => [locale.id, locale.path]));
@@ -232,6 +235,7 @@ function seoHead(m) {
         softwareRequirements: 'macOS 13.5 or later',
         processorRequirements: 'Apple silicon, Intel',
         softwareVersion: version,
+        fileSize: `${dmgBytes} bytes`,
         downloadUrl: download,
         installUrl: download,
         releaseNotes: release,
@@ -319,6 +323,7 @@ function geoSources(m) {
     [m.full_facts_label, `${url}llms-full.txt`],
     [m.documentation, sourceLinks.documentation],
     [m.download, download],
+    ['SHA256SUMS.txt', checksums],
     [m.release_notes, release],
     [m.source, repo],
     [m.issue, `${repo}/issues`],
