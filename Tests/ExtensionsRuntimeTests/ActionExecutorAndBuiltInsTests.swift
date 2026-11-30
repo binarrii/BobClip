@@ -105,8 +105,12 @@ final class ActionExecutorAndBuiltInsTests: XCTestCase {
         // Copy (including legacy alias)
         XCTAssertNotNil(BuiltInExtensionsCatalog.package(forIdentifier: BuiltInExtensionsCatalog.legacyCopyAliasIdentifier))
         let copyAction = try XCTUnwrap(BuiltInExtensionsCatalog.copyPackage.actions.first)
-        XCTAssertTrue(copyAction.showAsText)
+        XCTAssertFalse(copyAction.showAsText)
         XCTAssertTrue(copyAction.isPrimary)
+        XCTAssertEqual(
+            BuiltInExtensionsCatalog.localizedAlternateTitle(for: copyAction, language: .simplifiedChinese)?.title,
+            "拷贝纯文本"
+        )
 
         let richContext = SelectionContext(
             text: "Rich Text",
@@ -148,7 +152,7 @@ final class ActionExecutorAndBuiltInsTests: XCTestCase {
             }
         }
         let cutAction = try XCTUnwrap(BuiltInExtensionsCatalog.cutPackage.actions.first)
-        XCTAssertTrue(cutAction.showAsText)
+        XCTAssertFalse(cutAction.showAsText)
         let cutResult = try await executor.execute(
             action: cutAction,
             context: plainContext,
@@ -165,7 +169,7 @@ final class ActionExecutorAndBuiltInsTests: XCTestCase {
         // Paste (normal preserves rich pasteboard via Cmd+V; Shift = plain text via pasteText)
         await pasteboard.writeText("from-clipboard", plainTextOnly: false)
         let pasteAction = try XCTUnwrap(BuiltInExtensionsCatalog.pastePackage.actions.first)
-        XCTAssertTrue(pasteAction.showAsText)
+        XCTAssertFalse(pasteAction.showAsText)
         XCTAssertTrue(pasteAction.isPrimary)
         _ = try await executor.execute(
             action: pasteAction,

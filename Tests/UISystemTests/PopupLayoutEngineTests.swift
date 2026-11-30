@@ -1,3 +1,4 @@
+import AppKit
 import BobClipCore
 import XCTest
 @testable import UISystem
@@ -222,5 +223,78 @@ final class PopupLayoutEngineTests: XCTestCase {
         XCTAssertNil(PopupPanelController.sanitizedSelectionBounds(CGRect(x: -5000, y: -5000, width: 60, height: 20), anchorPoint: anchorOnPrimary, screenFrames: screens))
         XCTAssertNil(PopupPanelController.sanitizedSelectionBounds(CGRect(x: 0, y: 0, width: 1600, height: 850), anchorPoint: anchorOnPrimary, screenFrames: screens))
         XCTAssertNil(PopupPanelController.sanitizedSelectionBounds(CGRect(x: 1600, y: 400, width: 80, height: 20), anchorPoint: anchorOnPrimary, screenFrames: screens))
+    }
+
+    @MainActor
+    func testCJKLabelsNeverTruncateAcrossAllPopupSizesAndPresentationModes() {
+        let titles = ["拷贝", "剪切", "粘贴", "打开链接"]
+
+        for size in PopupSize.allCases {
+            let metrics = PopupMetrics(size: size)
+            let font = NSFont.systemFont(ofSize: metrics.fontSize, weight: .medium)
+
+            for title in titles {
+                let label = NSTextField(labelWithString: title)
+                label.font = font
+                let requiredTextWidth = Double(label.fittingSize.width)
+
+                let textOnlyItem = PopupBarItemDescriptor(
+                    kind: .action,
+                    title: title,
+                    icon: .symbol(name: "doc.on.doc"),
+                    presentation: .textOnly
+                )
+                let textSlotWidth = PopupLayoutEngine.estimatedSlotWidth(
+                    for: textOnlyItem,
+                    presentation: .textOnly,
+                    popupSize: size
+                )
+                XCTAssertGreaterThanOrEqual(
+                    textSlotWidth - 6.0,
+                    requiredTextWidth,
+                    "Text-only slot for '\(title)' at \(size) truncated (\(textSlotWidth - 6.0) < \(requiredTextWidth))"
+                )
+
+                let iconAndTextSlotWidth = PopupLayoutEngine.estimatedSlotWidth(
+                    for: textOnlyItem,
+                    presentation: .iconAndText,
+                    popupSize: size
+                )
+                let requiredIconAndTextWidth = Double(metrics.iconPointSize) + 3.0 + requiredTextWidth
+                XCTAssertGreaterThanOrEqual(
+                    iconAndTextSlotWidth - 6.0,
+                    requiredIconAndTextWidth,
+                    "Icon+text slot for '\(title)' at \(size) truncated (\(iconAndTextSlotWidth - 6.0) < \(requiredIconAndTextWidth))"
+                )
+            }
+        }
+
+        // Global iconOnly overrides showAsText when an icon is available.
+        let showAsTextWithIcon = makeAction("拷贝", icon: .symbol(name: "doc.on.doc"), showAsText: true)
+        XCTAssertEqual(
+            PopupLayoutEngine.effectivePresentation(
+                for: showAsTextWithIcon,
+                configuration: PopupLayoutConfiguration(globalPresentation: .iconOnly)
+            ),
+            .iconOnly
+        )
+
+        // Holding Shift expands text slot width to fit localized alternateTitle + modifier badge.
+        let shiftItem = PopupBarItemDescriptor(
+            kind: .action,
+            title: "拷贝",
+            alternateTitle: "拷贝纯文本",
+            modifierBadge: "⇧",
+            icon: .symbol(name: "doc.on.doc"),
+            presentation: .textOnly
+        )
+        let normalWidth = PopupLayoutEngine.estimatedSlotWidth(for: shiftItem, presentation: .textOnly, popupSize: .normal)
+        let shiftWidth = PopupLayoutEngine.estimatedSlotWidth(
+            for: shiftItem,
+            presentation: .textOnly,
+            popupSize: .normal,
+            activeModifiers: [.shift]
+        )
+        XCTAssertGreaterThan(shiftWidth, normalWidth)
     }
 }

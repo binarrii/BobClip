@@ -945,10 +945,11 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         defaultIcon: IconSpecifier?,
         iconContext: PopupPackageIconContext? = nil
     ) -> PopupBarItemDescriptor {
+        let builtInAlt = BuiltInExtensionsCatalog.localizedAlternateTitle(for: action)
         let shiftAlt = action.metadata[ActionDefinition.shiftTitleMetadataKey]
         let optionAlt = action.metadata[ActionDefinition.optionTitleMetadataKey]
-        let alternateTitle = shiftAlt ?? optionAlt
-        let badge: String? = shiftAlt != nil ? "⇧" : (optionAlt != nil ? "⌥" : nil)
+        let alternateTitle = builtInAlt?.title ?? shiftAlt ?? optionAlt
+        let badge: String? = builtInAlt?.badge ?? (shiftAlt != nil ? "⇧" : (optionAlt != nil ? "⌥" : nil))
         let localizedActionTitle = BobClipL10n.resolveLocalizedName(
             defaultName: action.title,
             localizedNames: action.localizedTitles

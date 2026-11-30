@@ -130,7 +130,8 @@ public final class PopupPanelController: NSObject {
             globalPresentation: presentation,
             showActionLabels: showActionLabels,
             itemSpacing: Double(activeMetrics.itemSpacing),
-            horizontalPadding: Double(activeMetrics.padding)
+            horizontalPadding: Double(activeMetrics.padding),
+            activeModifiers: activeModifiers
         )
         let state = PopupMenuNavigationState(rootItems: items, configuration: config)
         self.navigationState = state
@@ -660,7 +661,27 @@ public final class PopupPanelController: NSObject {
     private func updateActiveModifiers(_ flags: ModifierFlags) {
         guard flags != activeModifiers else { return }
         activeModifiers = flags
-        bubbleView?.updateModifiers(flags)
+        guard var state = navigationState else { return }
+        state.configuration.activeModifiers = flags
+        navigationState = state
+
+        let needsRelayoutForAlternateLabel = state.currentPage?.allSlots.contains(where: { slot in
+            guard slot.resolvedPresentation != .iconOnly,
+                  let item = slot.kind.itemDescriptor,
+                  let alt = item.alternateTitle,
+                  !alt.isEmpty else {
+                return false
+            }
+            return true
+        }) ?? false
+
+        if needsRelayoutForAlternateLabel {
+            populateImmediateIconsForCurrentPage()
+            rebuildContentAndPosition(preferredPosition: activePosition)
+            prefetchCurrentPageIcons()
+        } else {
+            bubbleView?.updateModifiers(flags)
+        }
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
@@ -1141,13 +1162,9 @@ private final class PopupSlotView: NSView {
     private func refreshLabels() {
         guard let item = slot.kind.itemDescriptor else { return }
         let useAlternate = !activeModifiers.isEmpty && (activeModifiers.contains(.shift) || activeModifiers.contains(.option))
-        let displayTitle = (useAlternate ? item.alternateTitle : nil) ?? item.title
-        if useAlternate, let badge = item.modifierBadge, !badge.isEmpty {
-            titleLabel.stringValue = "\(displayTitle) (\(badge))"
-        } else {
-            titleLabel.stringValue = displayTitle
-        }
-        toolTip = displayTitle
+        let tooltipTitle = (useAlternate ? item.alternateTitle : nil) ?? item.title
+        titleLabel.stringValue = PopupLayoutEngine.resolvedDisplayTitle(for: item, activeModifiers: activeModifiers)
+        toolTip = tooltipTitle
     }
 
     private func refreshAppearance() {

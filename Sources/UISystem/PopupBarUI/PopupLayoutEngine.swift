@@ -1,3 +1,4 @@
+import AppKit
 import BobClipCore
 import Foundation
 
@@ -157,6 +158,7 @@ public struct PopupLayoutConfiguration: Sendable, Equatable {
     public var showActionLabels: Bool
     public var itemSpacing: Double
     public var horizontalPadding: Double
+    public var activeModifiers: ModifierFlags
 
     public init(
         maxWidth: Double = 520,
@@ -165,7 +167,8 @@ public struct PopupLayoutConfiguration: Sendable, Equatable {
         globalPresentation: PresentationMode = .automatic,
         showActionLabels: Bool = false,
         itemSpacing: Double = 2,
-        horizontalPadding: Double = 3
+        horizontalPadding: Double = 3,
+        activeModifiers: ModifierFlags = []
     ) {
         self.maxWidth = max(120, maxWidth)
         self.maxActionsPerRow = max(0, maxActionsPerRow)
@@ -174,6 +177,7 @@ public struct PopupLayoutConfiguration: Sendable, Equatable {
         self.showActionLabels = showActionLabels
         self.itemSpacing = max(0, itemSpacing)
         self.horizontalPadding = max(0, horizontalPadding)
+        self.activeModifiers = activeModifiers
     }
 }
 
@@ -313,56 +317,83 @@ public enum PopupLayoutEngine: Sendable {
             }
             return item.presentation
         }
-        if item.showAsText || item.icon == nil {
-            if configuration.globalPresentation == .iconAndText && item.icon != nil {
-                return .iconAndText
-            }
+        if item.icon == nil {
             return .textOnly
         }
         if configuration.globalPresentation != .automatic {
             return configuration.globalPresentation
         }
+        if item.showAsText {
+            return configuration.showActionLabels ? .iconAndText : .textOnly
+        }
         return configuration.showActionLabels ? .iconAndText : .iconOnly
+    }
+
+    /// Computes the exact rendered label string for an item under the active modifier keys.
+    public static func resolvedDisplayTitle(
+        for item: PopupBarItemDescriptor,
+        activeModifiers: ModifierFlags = []
+    ) -> String {
+        let useAlternate = !activeModifiers.isEmpty
+            && (activeModifiers.contains(.shift) || activeModifiers.contains(.option))
+        let baseTitle = (useAlternate ? item.alternateTitle : nil) ?? item.title
+        if useAlternate, let badge = item.modifierBadge, !badge.isEmpty {
+            return "\(baseTitle) (\(badge))"
+        }
+        return baseTitle
+    }
+
+    /// Measures exact single-line `NSTextField` label width (including AppKit's 4pt internal cell margin)
+    /// so CJK, emoji, and wide glyphs never truncate prematurely to `...`.
+    public static func measuredLabelWidth(_ text: String, fontSize: CGFloat) -> Double {
+        guard !text.isEmpty else { return 0 }
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+        let rawWidth = (text as NSString).size(withAttributes: [.font: font]).width
+        return ceil(Double(rawWidth)) + 4.0
     }
 
     public static func estimatedSlotWidth(
         for item: PopupBarItemDescriptor,
         presentation: PresentationMode,
-        popupSize: PopupSize
+        popupSize: PopupSize,
+        activeModifiers: ModifierFlags = []
     ) -> Double {
+        let metrics = PopupMetrics(size: popupSize)
         let baseIconWidth: Double
-        let charWidth: Double
         let horizontalInset: Double
 
         switch popupSize {
         case .small:
             baseIconWidth = 24
-            charWidth = 6.2
             horizontalInset = 10
         case .normal:
             baseIconWidth = 28
-            charWidth = 6.8
             horizontalInset = 12
         case .large:
             baseIconWidth = 34
-            charWidth = 7.6
             horizontalInset = 14
         case .extraLarge:
             baseIconWidth = 40
-            charWidth = 8.4
             horizontalInset = 16
         }
 
-        let titleWidth = Double(item.title.count) * charWidth
         let folderChevronWidth = item.kind == .folder ? 12.0 : 0.0
 
         switch presentation {
         case .iconOnly:
             return baseIconWidth + folderChevronWidth
         case .textOnly:
+            let displayTitle = resolvedDisplayTitle(for: item, activeModifiers: activeModifiers)
+            let titleWidth = measuredLabelWidth(displayTitle, fontSize: metrics.fontSize)
             return max(baseIconWidth, titleWidth + horizontalInset + folderChevronWidth)
         case .iconAndText, .automatic:
-            return baseIconWidth + titleWidth + horizontalInset + folderChevronWidth
+            let displayTitle = resolvedDisplayTitle(for: item, activeModifiers: activeModifiers)
+            let titleWidth = measuredLabelWidth(displayTitle, fontSize: metrics.fontSize)
+            let stackSpacing = titleWidth > 0 ? 3.0 : 0.0
+            return max(
+                baseIconWidth,
+                Double(metrics.iconPointSize) + stackSpacing + titleWidth + horizontalInset + folderChevronWidth
+            )
         }
     }
 
@@ -497,11 +528,13 @@ public enum PopupLayoutEngine: Sendable {
                     }
 
                     let pres = effectivePresentation(for: item, configuration: configuration)
-                    let slotWidth = estimatedSlotWidth(
+                    let rawSlotWidth = estimatedSlotWidth(
                         for: item,
                         presentation: pres,
-                        popupSize: configuration.popupSize
+                        popupSize: configuration.popupSize,
+                        activeModifiers: configuration.activeModifiers
                     )
+                    let slotWidth = min(maxContentWidth, rawSlotWidth)
                     let kind: PopupSlotKind = item.kind == .folder ? .folder(item) : .action(item)
                     let slot = PopupRenderedSlot(
                         id: item.id.uuidString,

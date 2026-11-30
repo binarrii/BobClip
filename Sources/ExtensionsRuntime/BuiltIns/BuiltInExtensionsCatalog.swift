@@ -76,6 +76,32 @@ public enum BuiltInExtensionsCatalog: Sendable {
         identifier == copyIdentifier || identifier == legacyCopyAliasIdentifier
     }
 
+    /// Returns the localized modifier-alternate title and badge symbol for a built-in action, if applicable.
+    public static func localizedAlternateTitle(
+        for action: ActionDefinition,
+        language: AppLanguage = BobClipL10n.shared.currentLanguage
+    ) -> (title: String, badge: String)? {
+        switch action.extensionIdentifier {
+        case copyIdentifier, legacyCopyAliasIdentifier:
+            let map = localizedMap(en: "Copy Plain", es: "Copiar texto plano", zhHans: "拷贝纯文本", zhHK: "拷貝純文字")
+            return (BobClipL10n.resolveLocalizedName(defaultName: "Copy Plain", localizedNames: map, language: language), "⇧")
+        case cutIdentifier:
+            let map = localizedMap(en: "Cut Plain", es: "Cortar texto plano", zhHans: "剪切纯文本", zhHK: "剪下純文字")
+            return (BobClipL10n.resolveLocalizedName(defaultName: "Cut Plain", localizedNames: map, language: language), "⇧")
+        case pasteIdentifier:
+            let map = localizedMap(en: "Paste Plain", es: "Pegar texto plano", zhHans: "粘贴纯文本", zhHK: "貼上純文字")
+            return (BobClipL10n.resolveLocalizedName(defaultName: "Paste Plain", localizedNames: map, language: language), "⇧")
+        case dictionaryIdentifier:
+            let map = localizedMap(en: "Copy Definition", es: "Copiar definición", zhHans: "拷贝释义", zhHK: "拷貝釋義")
+            return (BobClipL10n.resolveLocalizedName(defaultName: "Copy Definition", localizedNames: map, language: language), "⇧")
+        case openLinkIdentifier:
+            let map = localizedMap(en: "Copy Links", es: "Copiar enlaces", zhHans: "拷贝链接", zhHK: "拷貝連結")
+            return (BobClipL10n.resolveLocalizedName(defaultName: "Copy Links", localizedNames: map, language: language), "⌥")
+        default:
+            return nil
+        }
+    }
+
     private static func localizedMap(en: String, es: String, zhHans: String, zhHK: String) -> [String: String] {
         [
             "en": en,
@@ -99,7 +125,6 @@ public enum BuiltInExtensionsCatalog: Sendable {
             requirements: [.keyword(.copy)],
             restorePasteboard: false,
             metadata: [
-                ActionDefinition.showAsTextMetadataKey: "true",
                 ActionDefinition.isPrimaryMetadataKey: "true",
                 ActionDefinition.shiftTitleMetadataKey: "Copy Plain",
                 "aliasIdentifier": legacyCopyAliasIdentifier
@@ -132,7 +157,6 @@ public enum BuiltInExtensionsCatalog: Sendable {
             requirements: [.keyword(.cut)],
             restorePasteboard: false,
             metadata: [
-                ActionDefinition.showAsTextMetadataKey: "true",
                 ActionDefinition.shiftTitleMetadataKey: "Cut Plain"
             ]
         )
@@ -163,7 +187,6 @@ public enum BuiltInExtensionsCatalog: Sendable {
             requirements: [.keyword(.paste)],
             restorePasteboard: true,
             metadata: [
-                ActionDefinition.showAsTextMetadataKey: "true",
                 ActionDefinition.isPrimaryMetadataKey: "true",
                 ActionDefinition.shiftTitleMetadataKey: "Paste Plain"
             ]
