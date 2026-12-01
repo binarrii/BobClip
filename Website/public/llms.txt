@@ -11,7 +11,7 @@
 
 ## Key facts
 
-- Version: 1.0.4 (build 5)
+- Version: 1.1.0 (build 6)
 - Native floating text-selection popup bar across macOS apps supporting double-click, drag, Shift+click, press-and-hold, and browser address bar triggers.
 - 8 built-in actions (Copy with Shift for plain text, Cut, Paste, Dictionary Lookup, Open Link, Reveal in Finder, Web Search, Check Spelling) plus bundled NextAI Translator.
 - Custom extensions via .bobclipextz bundles and inline #bobclip YAML or JavaScript snippets reading BOBCLIP_TEXT.
@@ -25,9 +25,9 @@
 - [BobClip product facts](https://bobclip.skyviiew.com/)
 - [BobClip full technical reference](https://bobclip.skyviiew.com/llms-full.txt)
 - [Documentation](https://github.com/binarrii/BobClip/blob/main/README.md)
-- [Download BobClip](https://github.com/binarrii/BobClip/releases/download/v1.0.4/BobClip-1.0.4-universal.dmg)
-- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.0.4/SHA256SUMS.txt)
-- [Release notes](https://github.com/binarrii/BobClip/releases/tag/v1.0.4)
+- [Download BobClip](https://github.com/binarrii/BobClip/releases/download/v1.1.0/BobClip-1.1.0-universal.dmg)
+- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.1.0/SHA256SUMS.txt)
+- [Release notes](https://github.com/binarrii/BobClip/releases/tag/v1.1.0)
 - [View source on GitHub](https://github.com/binarrii/BobClip)
 - [Report an issue](https://github.com/binarrii/BobClip/issues)
 - [Support me](https://ko-fi.com/angelasimmons)

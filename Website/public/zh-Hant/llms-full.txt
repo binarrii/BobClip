@@ -4,7 +4,7 @@
 
 ## 技術規格
 
-- 版本：1.0.4 (build 5)
+- 版本：1.1.0 (build 6)
 - Bundle Identifier：com.bobclip.app
 - XPC 服務：com.bobclip.app.script-runner (BobClipScriptRunner.xpc)
 - 事件監控輔助程式：BobClipEventMonitor
@@ -88,9 +88,9 @@ GitHub 釋出版本採用本地臨時簽署（ad-hoc），尚未經 Apple 公證
 - [BobClip 產品資訊](https://bobclip.skyviiew.com/zh-Hant/)
 - [BobClip 完整技術參考](https://bobclip.skyviiew.com/zh-Hant/llms-full.txt)
 - [使用說明](https://github.com/binarrii/BobClip/blob/main/docs/readmes/README.zh-Hant.md)
-- [下載 BobClip](https://github.com/binarrii/BobClip/releases/download/v1.0.4/BobClip-1.0.4-universal.dmg)
-- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.0.4/SHA256SUMS.txt)
-- [更新說明](https://github.com/binarrii/BobClip/releases/tag/v1.0.4)
+- [下載 BobClip](https://github.com/binarrii/BobClip/releases/download/v1.1.0/BobClip-1.1.0-universal.dmg)
+- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.1.0/SHA256SUMS.txt)
+- [更新說明](https://github.com/binarrii/BobClip/releases/tag/v1.1.0)
 - [檢視 GitHub 原始碼](https://github.com/binarrii/BobClip)
 - [回報問題](https://github.com/binarrii/BobClip/issues)
 - [支持我](https://ko-fi.com/angelasimmons)
