@@ -13,6 +13,9 @@ public enum AppInfo: Sendable {
     public static let websiteURL = URL(string: websiteURLString)!
     public static let githubURLString = "https://github.com/binarrii/BobClip"
     public static let githubURL = URL(string: githubURLString)!
+    public static let githubReleasesURLString = "https://github.com/binarrii/BobClip/releases"
+    public static let githubReleasesURL = URL(string: githubReleasesURLString)!
+    public static let githubLatestReleaseAPIURL = URL(string: "https://api.github.com/repos/binarrii/BobClip/releases/latest")!
 
     public static var sharedUserDefaults: UserDefaults {
         if Bundle.main.bundleIdentifier == defaultBundleIdentifier {
@@ -110,5 +113,13 @@ public enum AppInfo: Sendable {
 
     public static var databaseURL: URL {
         applicationSupportDirectory.appendingPathComponent("BobClip.sqlite", isDirectory: false)
+    }
+
+    public static var updatesCacheDirectory: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        return base
+            .appendingPathComponent(appName, isDirectory: true)
+            .appendingPathComponent("Updates", isDirectory: true)
     }
 }

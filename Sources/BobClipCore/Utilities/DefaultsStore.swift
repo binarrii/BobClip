@@ -8,6 +8,9 @@ public enum DefaultsKey: String, CaseIterable, Sendable {
     case launchAtLogin = "BobClipLaunchAtLogin"
     case showMenuBarIcon = "BobClipShowMenuBarIcon"
     case checkForUpdatesAutomatically = "BobClipCheckForUpdatesAutomatically"
+    case automaticallyInstallUpdates = "BobClipAutomaticallyInstallUpdates"
+    case skippedUpdateVersion = "BobClipSkippedUpdateVersion"
+    case lastUpdateCheckTimestamp = "BobClipLastUpdateCheckTimestamp"
     case onboardingCompleted = "BobClipOnboardingCompleted"
     case activationDelay = "BobClipActivationDelay"
     case holdTriggerEnabled = "BobClipHoldTriggerEnabled"
@@ -88,6 +91,34 @@ public final class DefaultsStore: @unchecked Sendable {
     public var checkForUpdatesAutomatically: Bool {
         get { bool(for: .checkForUpdatesAutomatically, default: true) }
         set { set(newValue, for: .checkForUpdatesAutomatically) }
+    }
+
+    public var automaticallyInstallUpdates: Bool {
+        get { bool(for: .automaticallyInstallUpdates, default: false) }
+        set { set(newValue, for: .automaticallyInstallUpdates) }
+    }
+
+    public var skippedUpdateVersion: String? {
+        get {
+            guard let raw = defaults.string(forKey: DefaultsKey.skippedUpdateVersion.rawValue) else {
+                return nil
+            }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        set {
+            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if trimmed.isEmpty {
+                defaults.removeObject(forKey: DefaultsKey.skippedUpdateVersion.rawValue)
+            } else {
+                defaults.set(trimmed, forKey: DefaultsKey.skippedUpdateVersion.rawValue)
+            }
+        }
+    }
+
+    public var lastUpdateCheckTimestamp: TimeInterval {
+        get { double(for: .lastUpdateCheckTimestamp, default: 0) }
+        set { set(newValue, for: .lastUpdateCheckTimestamp) }
     }
 
     public var onboardingCompleted: Bool {

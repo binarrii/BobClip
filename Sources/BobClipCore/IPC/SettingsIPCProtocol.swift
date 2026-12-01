@@ -52,6 +52,8 @@ public struct SettingsGeneralSnapshot: Codable, Sendable, Equatable {
     public var appRuleMode: AppRuleMode
     public var isAccessibilityTrusted: Bool
     public var isAdHocSigned: Bool
+    public var automaticallyInstallUpdates: Bool
+    public var checkForUpdatesAutomatically: Bool
 
     public init(
         isEnabled: Bool = true,
@@ -71,7 +73,9 @@ public struct SettingsGeneralSnapshot: Codable, Sendable, Equatable {
         addressBarTriggerEnabled: Bool = true,
         appRuleMode: AppRuleMode = .exclude,
         isAccessibilityTrusted: Bool = false,
-        isAdHocSigned: Bool = false
+        isAdHocSigned: Bool = false,
+        automaticallyInstallUpdates: Bool = false,
+        checkForUpdatesAutomatically: Bool = true
     ) {
         self.isEnabled = isEnabled
         self.appLanguage = appLanguage
@@ -91,6 +95,8 @@ public struct SettingsGeneralSnapshot: Codable, Sendable, Equatable {
         self.appRuleMode = appRuleMode
         self.isAccessibilityTrusted = isAccessibilityTrusted
         self.isAdHocSigned = isAdHocSigned
+        self.automaticallyInstallUpdates = automaticallyInstallUpdates
+        self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
     }
 }
 
@@ -118,6 +124,8 @@ public struct SettingsGeneralPatch: Codable, Sendable, Equatable {
     public var holdTriggerEnabled: Bool?
     public var addressBarTriggerEnabled: Bool?
     public var appRuleMode: AppRuleMode?
+    public var automaticallyInstallUpdates: Bool?
+    public var checkForUpdatesAutomatically: Bool?
 
     public init(
         isEnabled: Bool? = nil,
@@ -135,7 +143,9 @@ public struct SettingsGeneralPatch: Codable, Sendable, Equatable {
         shiftClickTriggerEnabled: Bool? = nil,
         holdTriggerEnabled: Bool? = nil,
         addressBarTriggerEnabled: Bool? = nil,
-        appRuleMode: AppRuleMode? = nil
+        appRuleMode: AppRuleMode? = nil,
+        automaticallyInstallUpdates: Bool? = nil,
+        checkForUpdatesAutomatically: Bool? = nil
     ) {
         self.isEnabled = isEnabled
         self.appLanguage = appLanguage
@@ -153,6 +163,8 @@ public struct SettingsGeneralPatch: Codable, Sendable, Equatable {
         self.holdTriggerEnabled = holdTriggerEnabled
         self.addressBarTriggerEnabled = addressBarTriggerEnabled
         self.appRuleMode = appRuleMode
+        self.automaticallyInstallUpdates = automaticallyInstallUpdates
+        self.checkForUpdatesAutomatically = checkForUpdatesAutomatically
     }
 }
 
@@ -187,15 +199,18 @@ public struct SettingsHostSnapshot: Codable, Sendable, Equatable {
     public var metadata: HostAppMetadata
     public var general: SettingsGeneralSnapshot
     public var persistence: SettingsPersistenceSnapshot
+    public var updateStatus: UpdateStatusSnapshot
 
     public init(
         metadata: HostAppMetadata,
         general: SettingsGeneralSnapshot,
-        persistence: SettingsPersistenceSnapshot
+        persistence: SettingsPersistenceSnapshot,
+        updateStatus: UpdateStatusSnapshot = .idle
     ) {
         self.metadata = metadata
         self.general = general
         self.persistence = persistence
+        self.updateStatus = updateStatus
     }
 }
 
@@ -205,6 +220,7 @@ public enum SettingsPresentTarget: Codable, Sendable, Equatable {
     case iconPicker(initialSpecifier: String?, targetItemID: UUID?, requestID: UUID?)
     case debugConsole
     case sourceViewer(extensionID: String)
+    case softwareUpdate
 }
 
 /// Commands issued from the Settings UI debug console window back to the host logger.
@@ -226,6 +242,8 @@ public enum SettingsHostToUIMessage: Codable, Sendable, Equatable {
     case resetAccessibilityResponse(requestID: UUID, didReset: Bool, isTrusted: Bool)
     case debugConsoleSnapshot(entries: [DebugLogEntry], isPaused: Bool, showPrivateData: Bool)
     case debugConsoleEntry(DebugLogEntry)
+    case updateStatusChanged(UpdateStatusSnapshot)
+    case checkForUpdatesCompleted(userInitiated: Bool, outcome: CheckForUpdatesOutcome)
     case ack(requestID: UUID, errorMessage: String?)
     case shutdown
 }
@@ -246,6 +264,8 @@ public enum SettingsUIToHostMessage: Codable, Sendable, Equatable {
     case setDebugConsoleSubscribed(Bool)
     case debugConsoleCommand(DebugConsoleIPCCommand)
     case iconPickerSelected(requestID: UUID?, targetItemID: UUID?, specifier: IconSpecifier, colorHex: String?)
+    case checkForUpdates(userInitiated: Bool, requestID: UUID)
+    case performUpdateAction(UpdateUserAction, requestID: UUID)
     case ping(requestID: UUID)
 }
 
