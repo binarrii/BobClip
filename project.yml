@@ -64,6 +64,18 @@ targets:
         Debug:
           ENABLE_TESTABILITY: YES
 
+  PopupUISystem:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/PopupUISystem
+    dependencies:
+      - target: BobClipCore
+    settings:
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
+
   UISystem:
     type: library.static
     platform: macOS
@@ -71,6 +83,7 @@ targets:
       - path: Sources/UISystem
     dependencies:
       - target: BobClipCore
+      - target: PopupUISystem
     settings:
       configs:
         Debug:
@@ -86,11 +99,63 @@ targets:
       - target: SelectionEngine
       - target: ExtensionsRuntime
       - target: PlatformServices
-      - target: UISystem
+      - target: PopupUISystem
     settings:
       configs:
         Debug:
           ENABLE_TESTABILITY: YES
+
+  BobClipSettings:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/BobClipSettings
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
+      - path: Resources/BobClip.icns
+        buildPhase: resources
+      - path: Resources/en.lproj
+        type: folder
+        buildPhase: resources
+      - path: Resources/es.lproj
+        type: folder
+        buildPhase: resources
+      - path: Resources/zh-Hans.lproj
+        type: folder
+        buildPhase: resources
+      - path: Resources/zh-Hant.lproj
+        type: folder
+        buildPhase: resources
+      - path: Resources/zh-HK.lproj
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: UISystem
+      - target: PopupUISystem
+      - target: BobClipCore
+    postCompileScripts:
+      - name: Stamp Build Metadata
+        basedOnDependencyAnalysis: false
+        script: |
+          INFO_PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          if [ -f "${INFO_PLIST}" ]; then
+            COMMIT_SHA="$(/usr/libexec/PlistBuddy -c 'Print :BobClipGitCommit' "${INFO_PLIST}" 2>/dev/null || true)"
+            if [ -z "${COMMIT_SHA}" ] || [ "${COMMIT_SHA}" = "dev" ]; then
+              SHA="$(git -C "${SRCROOT}" rev-parse --short=7 HEAD 2>/dev/null || echo dev)"
+              /usr/libexec/PlistBuddy -c "Set :BobClipGitCommit ${SHA}" "${INFO_PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :BobClipGitCommit string ${SHA}" "${INFO_PLIST}"
+            fi
+            BUILD_TS="$(/usr/libexec/PlistBuddy -c 'Print :BobClipBuildTimestamp' "${INFO_PLIST}" 2>/dev/null || true)"
+            if [ -z "${BUILD_TS}" ]; then
+              TS="$(date '+%Y-%m-%d %H:%M')"
+              /usr/libexec/PlistBuddy -c "Set :BobClipBuildTimestamp ${TS}" "${INFO_PLIST}" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :BobClipBuildTimestamp string ${TS}" "${INFO_PLIST}"
+            fi
+          fi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.bobclip.app.settings
+        INFOPLIST_FILE: Resources/BobClipSettings-Info.plist
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
   BobClipScriptRunner:
     type: xpc-service
@@ -156,7 +221,13 @@ targets:
       - target: SelectionEngine
       - target: ExtensionsRuntime
       - target: PlatformServices
-      - target: UISystem
+      - target: PopupUISystem
+      - target: BobClipSettings
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
       - target: BobClipScriptRunner
         embed: true
         codeSign: true
@@ -209,6 +280,7 @@ targets:
       - target: SelectionEngine
       - target: ExtensionsRuntime
       - target: PlatformServices
+      - target: PopupUISystem
       - target: UISystem
       - target: AppShell
     settings:
@@ -262,6 +334,7 @@ targets:
       - path: Tests/UISystemTests
     dependencies:
       - target: UISystem
+      - target: PopupUISystem
       - target: BobClipCore
     settings:
       base:

@@ -1,7 +1,7 @@
 import AppKit
 import BobClipCore
 import Foundation
-import UISystem
+import PopupUISystem
 
 /// `NSApplication` subclass registered as `NSPrincipalClass` in `Resources/Info.plist`,
 /// exposing AppleScript KVC properties and commands defined in `Resources/BobClip.sdef`.
@@ -40,21 +40,13 @@ public final class BobClipApplication: NSApplication {
                 return false
             }
         }
-        if let coordinator {
-            coordinator.showSettings(pane: pane)
-        } else {
-            SettingsWindowController.shared.showSettings(pane: pane)
-        }
+        coordinator?.showSettings(pane: pane)
         return true
     }
 
     /// Invoked by AppleScript `show icon picker` (`BobCicon`).
     public func performScriptingShowIconPicker() {
-        if let coordinator {
-            coordinator.showIconPicker()
-        } else {
-            IconPickerWindowController.shared.showIconPicker()
-        }
+        coordinator?.showIconPicker()
     }
 }
 

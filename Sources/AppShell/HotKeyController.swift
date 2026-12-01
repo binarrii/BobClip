@@ -1,7 +1,6 @@
 import BobClipCore
 import Carbon.HIToolbox
 import Foundation
-import UISystem
 import os
 
 /// Registers and dispatches global keyboard shortcuts for `Appear` and `Popup Again`.

@@ -38,7 +38,7 @@ final class BobClipEndToEndTests: XCTestCase {
         )
 
         func titles(for language: AppLanguage) async -> Set<String> {
-            coordinator.settingsViewModel.appLanguage = language
+            coordinator.setAppLanguage(language)
             XCTAssertEqual(BobClipL10n.shared.currentLanguage, language)
             let descriptors = await coordinator.buildPopupDescriptors(for: context)
             return Set(descriptors.map(\.title))
@@ -68,7 +68,8 @@ final class BobClipEndToEndTests: XCTestCase {
 
         let statusController = StatusItemController()
         statusController.refreshLocalizedTitles()
-        let settingsController = SettingsWindowController(viewModel: coordinator.settingsViewModel)
+        let settingsVM = SettingsViewModel(defaultsStore: coordinator.defaultsStore, userDefaults: userDefaults)
+        let settingsController = SettingsWindowController(viewModel: settingsVM)
         XCTAssertEqual(settingsController.window?.title, BobClipL10n.shared.string("settings.window.title"))
 
         await coordinator.stop()
@@ -83,6 +84,7 @@ final class BobClipEndToEndTests: XCTestCase {
         selectionGrabber: (any SelectionGrabbing)? = nil,
         pasteboardBackend: InMemoryPasteboardBackend? = nil,
         persistenceStore: CoreDataPersistenceStore? = nil,
+        settingsPresenter: (any SettingsUIPresenting)? = nil,
         bundledExtensionsDirectory: URL? = nil,
         recordedURLs: LockList<URL>? = nil,
         recordedCombos: LockList<KeyComboSpec>? = nil,
@@ -129,6 +131,7 @@ final class BobClipEndToEndTests: XCTestCase {
             selectionGrabber: selectionGrabber,
             iconRenderer: IconRenderer(userDefaults: userDefaults, allowHttpIcons: false),
             statusHUDController: StatusHUDController(),
+            settingsPresenter: settingsPresenter ?? RecordingSettingsPresenter(),
             extensionsDirectory: tempExtDir,
             bundledExtensionsDirectory: bundledExtensionsDirectory,
             urlOpener: { url, _, _ in
@@ -162,8 +165,9 @@ final class BobClipEndToEndTests: XCTestCase {
 
         let items = try await coordinator.persistenceStore.loadLayoutItems()
         XCTAssertEqual(items.count, 8)
-        XCTAssertEqual(coordinator.settingsViewModel.layoutItems.count, 8)
-        XCTAssertGreaterThanOrEqual(coordinator.settingsViewModel.packagesByExtensionID.count, 8)
+        let snapshot = await coordinator.buildPersistenceSnapshot()
+        XCTAssertEqual(snapshot.layoutItems.count, 8)
+        XCTAssertGreaterThanOrEqual(snapshot.packages.count, 8)
     }
 
     func testInceptionSnippetDetectionInstallPersistenceAndJSExecution() async throws {
@@ -528,6 +532,7 @@ final class BobClipEndToEndTests: XCTestCase {
 
         let requiredFiles = [
             "Info.plist",
+            "BobClipSettings-Info.plist",
             "BobClip.entitlements",
             "BobClipScriptRunner-Info.plist",
             "BobClipScriptRunner.entitlements",
@@ -1311,12 +1316,8 @@ final class BobClipEndToEndTests: XCTestCase {
 
         let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
         let persistence = CoreDataPersistenceStore(stack: stack)
-        let settingsVM = SettingsViewModel(
-            defaultsStore: defaultsStore,
-            userDefaults: userDefaults,
-            persistenceStore: persistence
-        )
-        settingsVM.isAccessibilityTrusted = false
+        let trustBox = TrustFlagBox(false)
+        let recordingPresenter = RecordingSettingsPresenter()
 
         let coordinator = try AppCoordinator(
             defaultsStore: defaultsStore,
@@ -1326,7 +1327,8 @@ final class BobClipEndToEndTests: XCTestCase {
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: eventMonitor,
-            settingsViewModel: settingsVM,
+            settingsPresenter: recordingPresenter,
+            accessibilityTrustProvider: { trustBox.get() },
             startLocalHTTPServerOnLaunch: false,
             startEventMonitorOnLaunch: true,
             checkAccessibilityOnLaunch: false
@@ -1341,7 +1343,8 @@ final class BobClipEndToEndTests: XCTestCase {
 
         // Transitioning Accessibility trust from false -> true must restart EventMonitorService
         // so it can upgrade from NSEvent fallback to CGEventTap without relaunching BobClip.
-        settingsVM.isAccessibilityTrusted = true
+        trustBox.set(true)
+        coordinator.reconcileAccessibilityTrust()
         let deadline = Date(timeIntervalSinceNow: 2.0)
         while countingBackend.startCount < 2 && Date() < deadline {
             try await Task.sleep(nanoseconds: 15_000_000)
@@ -1349,6 +1352,8 @@ final class BobClipEndToEndTests: XCTestCase {
 
         XCTAssertEqual(countingBackend.stopCount, 1)
         XCTAssertEqual(countingBackend.startCount, 2)
+        XCTAssertTrue(coordinator.isAccessibilityTrusted)
+        XCTAssertEqual(recordingPresenter.lastAccessibilityStatus?.isTrusted, true)
     }
 
     func testNextAITranslatorWordSelectionInChromiumAndElectronAppsWithEnhancedAX() async throws {
@@ -1559,11 +1564,6 @@ final class BobClipEndToEndTests: XCTestCase {
 
         let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
         let persistence = CoreDataPersistenceStore(stack: stack)
-        let settingsVM = SettingsViewModel(
-            defaultsStore: defaultsStore,
-            userDefaults: userDefaults,
-            persistenceStore: persistence
-        )
         let coordinator = try AppCoordinator(
             defaultsStore: defaultsStore,
             userDefaults: userDefaults,
@@ -1574,7 +1574,7 @@ final class BobClipEndToEndTests: XCTestCase {
             cursorDetector: stubCursor,
             selectionGrabber: grabber,
             eventMonitor: eventMonitor,
-            settingsViewModel: settingsVM,
+            settingsPresenter: RecordingSettingsPresenter(),
             startLocalHTTPServerOnLaunch: false,
             startEventMonitorOnLaunch: true,
             checkAccessibilityOnLaunch: false
@@ -1647,12 +1647,7 @@ final class BobClipEndToEndTests: XCTestCase {
 
         let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
         let persistence = CoreDataPersistenceStore(stack: stack)
-        let settingsVM = SettingsViewModel(
-            defaultsStore: defaultsStore,
-            userDefaults: userDefaults,
-            persistenceStore: persistence
-        )
-        settingsVM.isAccessibilityTrusted = true
+        let recordingPresenter = RecordingSettingsPresenter()
 
         let coordinator = try AppCoordinator(
             defaultsStore: defaultsStore,
@@ -1662,7 +1657,7 @@ final class BobClipEndToEndTests: XCTestCase {
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: eventMonitor,
-            settingsViewModel: settingsVM,
+            settingsPresenter: recordingPresenter,
             accessibilityTrustProvider: { trustBox.get() },
             startLocalHTTPServerOnLaunch: false,
             startEventMonitorOnLaunch: true,
@@ -1694,7 +1689,8 @@ final class BobClipEndToEndTests: XCTestCase {
         while (backend.startCount < 3 || eventMonitor.activeCaptureMode != .nsEventMonitor) && Date() < revokeDeadline {
             try await Task.sleep(nanoseconds: 15_000_000)
         }
-        XCTAssertFalse(settingsVM.isAccessibilityTrusted)
+        XCTAssertFalse(coordinator.isAccessibilityTrusted)
+        XCTAssertEqual(recordingPresenter.lastAccessibilityStatus?.isTrusted, false)
         XCTAssertEqual(backend.startCount, 3)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
 
@@ -1704,7 +1700,8 @@ final class BobClipEndToEndTests: XCTestCase {
         while (backend.startCount < 4 || eventMonitor.activeCaptureMode != .cgEventTap) && Date() < regrantDeadline {
             try await Task.sleep(nanoseconds: 15_000_000)
         }
-        XCTAssertTrue(settingsVM.isAccessibilityTrusted)
+        XCTAssertTrue(coordinator.isAccessibilityTrusted)
+        XCTAssertEqual(recordingPresenter.lastAccessibilityStatus?.isTrusted, true)
         XCTAssertEqual(backend.startCount, 4)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
     }
@@ -1733,12 +1730,7 @@ final class BobClipEndToEndTests: XCTestCase {
 
         let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
         let persistence = CoreDataPersistenceStore(stack: stack)
-        let settingsVM = SettingsViewModel(
-            defaultsStore: defaultsStore,
-            userDefaults: userDefaults,
-            persistenceStore: persistence
-        )
-        settingsVM.isAccessibilityTrusted = false
+        let recordingPresenter = RecordingSettingsPresenter()
 
         let coordinator = try AppCoordinator(
             defaultsStore: defaultsStore,
@@ -1748,7 +1740,7 @@ final class BobClipEndToEndTests: XCTestCase {
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: eventMonitor,
-            settingsViewModel: settingsVM,
+            settingsPresenter: recordingPresenter,
             accessibilityTrustProvider: { trustBox.get() },
             accessibilityUpgradeRetryDelaysNanoseconds: [10_000_000, 10_000_000, 10_000_000],
             startLocalHTTPServerOnLaunch: false,
@@ -1772,10 +1764,10 @@ final class BobClipEndToEndTests: XCTestCase {
         }
         XCTAssertEqual(backend.startCount, 4)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
-        XCTAssertTrue(settingsVM.isAccessibilityTrusted)
+        XCTAssertTrue(coordinator.isAccessibilityTrusted)
 
         // Scenario 2: Clicking "Refresh" when already marked trusted but degraded (.nsEventMonitor)
-        // triggers `onRefreshAccessibility` -> immediate upgrade to `.cgEventTap`.
+        // sends `.refreshAccessibility` over IPC -> immediate upgrade to `.cgEventTap`.
         let suite2 = "com.bobclip.integration.axrefresh.\(UUID().uuidString)"
         let ud2 = try XCTUnwrap(UserDefaults(suiteName: suite2))
         defer { ud2.removePersistentDomain(forName: suite2) }
@@ -1785,8 +1777,7 @@ final class BobClipEndToEndTests: XCTestCase {
         let em2 = EventMonitorService(defaultsStore: ds2, inProcessBackendFactory: { backend2 })
         let stack2 = try CoreDataStack(mode: .inMemory, defaults: ds2)
         let persistence2 = CoreDataPersistenceStore(stack: stack2)
-        let vm2 = SettingsViewModel(defaultsStore: ds2, userDefaults: ud2, persistenceStore: persistence2)
-        vm2.isAccessibilityTrusted = true
+        let presenter2 = RecordingSettingsPresenter()
         let coordinator2 = try AppCoordinator(
             defaultsStore: ds2,
             userDefaults: ud2,
@@ -1795,7 +1786,7 @@ final class BobClipEndToEndTests: XCTestCase {
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: em2,
-            settingsViewModel: vm2,
+            settingsPresenter: presenter2,
             accessibilityTrustProvider: { true },
             accessibilityUpgradeRetryDelaysNanoseconds: [10_000_000],
             startLocalHTTPServerOnLaunch: false,
@@ -1807,7 +1798,7 @@ final class BobClipEndToEndTests: XCTestCase {
 
         XCTAssertEqual(backend2.startCount, 1)
         XCTAssertEqual(em2.activeCaptureMode, .nsEventMonitor)
-        vm2.onRefreshAccessibility?()
+        presenter2.simulateClientMessage(.refreshAccessibility(requestID: UUID()))
 
         let refreshDeadline = Date(timeIntervalSinceNow: 2.0)
         while backend2.startCount < 2 && Date() < refreshDeadline {
@@ -1896,6 +1887,7 @@ final class BobClipEndToEndTests: XCTestCase {
 
         let trustBox = TrustFlagBox(false)
         let counter = AccessibilityPromptCounters()
+        let presenter = RecordingSettingsPresenter()
 
         // 1. First unauthorized cold launch -> skips native macOS alert and opens System Settings directly.
         let coordinator = try AppCoordinator(
@@ -1905,6 +1897,7 @@ final class BobClipEndToEndTests: XCTestCase {
             keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            settingsPresenter: presenter,
             accessibilityTrustProvider: { trustBox.get() },
             startLocalHTTPServerOnLaunch: false,
             startEventMonitorOnLaunch: false,
@@ -1914,7 +1907,7 @@ final class BobClipEndToEndTests: XCTestCase {
 
         await coordinator.start()
         XCTAssertEqual(counter.openSettingsCount, 1)
-        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertFalse(coordinator.isAccessibilityTrusted)
 
         // Calling start() again or reconciling while still unauthorized must not re-open System Settings.
         await coordinator.start()
@@ -1924,9 +1917,8 @@ final class BobClipEndToEndTests: XCTestCase {
         // 2. Reopening while already running shows BobClip Settings instead of System Settings.
         let delegate = BobClipAppDelegate()
         delegate.handleReopen(using: coordinator)
-        XCTAssertEqual(coordinator.settingsWindowController.window?.isVisible, true)
+        XCTAssertEqual(presenter.showSettingsPanes.count, 1)
         XCTAssertEqual(counter.openSettingsCount, 1)
-        coordinator.settingsWindowController.close()
         await coordinator.stop()
 
         // 3. Subsequent unauthorized cold launch -> opens System Settings directly again.
@@ -1937,6 +1929,7 @@ final class BobClipEndToEndTests: XCTestCase {
             keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            settingsPresenter: RecordingSettingsPresenter(),
             accessibilityTrustProvider: { trustBox.get() },
             startLocalHTTPServerOnLaunch: false,
             startEventMonitorOnLaunch: false,
@@ -1945,7 +1938,7 @@ final class BobClipEndToEndTests: XCTestCase {
         )
         await secondCoordinator.start()
         XCTAssertEqual(counter.openSettingsCount, 2)
-        XCTAssertFalse(secondCoordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertFalse(secondCoordinator.isAccessibilityTrusted)
         await secondCoordinator.stop()
 
         // 4. Authorized cold launch -> does NOT open System Settings.
@@ -1964,6 +1957,7 @@ final class BobClipEndToEndTests: XCTestCase {
             keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            settingsPresenter: RecordingSettingsPresenter(),
             accessibilityTrustProvider: { true },
             startLocalHTTPServerOnLaunch: false,
             startEventMonitorOnLaunch: false,
@@ -1972,14 +1966,14 @@ final class BobClipEndToEndTests: XCTestCase {
         )
         await thirdCoordinator.start()
         XCTAssertEqual(counter2.openSettingsCount, 0)
-        XCTAssertTrue(thirdCoordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertTrue(thirdCoordinator.isAccessibilityTrusted)
         await thirdCoordinator.stop()
     }
 
     func testAccessibilityDistributedNotificationDelayedTCCCommitAndAppActivationRefresh() async throws {
         // Scenario 1: `com.apple.accessibility.api` fires BEFORE macOS finishes committing TCC.db
         // (`t=0` still returns false, then flips to true before the follow-up check).
-        // The follow-up check must immediately update SettingsViewModel and upgrade to `.cgEventTap`
+        // The follow-up check must immediately update trust state and upgrade to `.cgEventTap`
         // without waiting for the 1.5s polling loop.
         let suite = "com.bobclip.integration.axdelayed.\(UUID().uuidString)"
         let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -1996,6 +1990,7 @@ final class BobClipEndToEndTests: XCTestCase {
         )
         let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
         let persistence = CoreDataPersistenceStore(stack: stack)
+        let presenter = RecordingSettingsPresenter()
 
         let coordinator = try AppCoordinator(
             defaultsStore: defaultsStore,
@@ -2005,6 +2000,7 @@ final class BobClipEndToEndTests: XCTestCase {
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: eventMonitor,
+            settingsPresenter: presenter,
             accessibilityTrustProvider: { trustBox.get() },
             accessibilityUpgradeRetryDelaysNanoseconds: [10_000_000],
             accessibilityNotificationFollowUpDelaysNanoseconds: [40_000_000, 80_000_000],
@@ -2015,23 +2011,24 @@ final class BobClipEndToEndTests: XCTestCase {
         await coordinator.start()
         defer { Task { await coordinator.stop() } }
 
-        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertFalse(coordinator.isAccessibilityTrusted)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
 
         // Trigger system Accessibility notification while trustBox is still false (simulating TCC commit lag).
         let startedAt = CFAbsoluteTimeGetCurrent()
         coordinator.handleAccessibilitySystemNotification()
-        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertFalse(coordinator.isAccessibilityTrusted)
         try await Task.sleep(nanoseconds: 15_000_000)
         trustBox.set(true)
 
         let delayedDeadline = Date(timeIntervalSinceNow: 1.0)
-        while (!coordinator.settingsViewModel.isAccessibilityTrusted || eventMonitor.activeCaptureMode != .cgEventTap)
+        while (!coordinator.isAccessibilityTrusted || eventMonitor.activeCaptureMode != .cgEventTap)
             && Date() < delayedDeadline {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         let elapsed = CFAbsoluteTimeGetCurrent() - startedAt
-        XCTAssertTrue(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertTrue(coordinator.isAccessibilityTrusted)
+        XCTAssertEqual(presenter.lastAccessibilityStatus?.isTrusted, true)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
         XCTAssertLessThan(elapsed, 0.9, "Delayed follow-up should reconcile well before the 1.5s poll loop")
 
@@ -2052,28 +2049,29 @@ final class BobClipEndToEndTests: XCTestCase {
             keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            settingsPresenter: RecordingSettingsPresenter(),
             accessibilityTrustProvider: { trustBox2.get() },
             startLocalHTTPServerOnLaunch: false,
             startEventMonitorOnLaunch: false,
             checkAccessibilityOnLaunch: false
         )
         await coordinator2.start()
-        XCTAssertFalse(coordinator2.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertFalse(coordinator2.isAccessibilityTrusted)
 
         trustBox2.set(true)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         let activeDeadline = Date(timeIntervalSinceNow: 1.0)
-        while !coordinator2.settingsViewModel.isAccessibilityTrusted && Date() < activeDeadline {
+        while !coordinator2.isAccessibilityTrusted && Date() < activeDeadline {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertTrue(coordinator2.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertTrue(coordinator2.isAccessibilityTrusted)
 
         // Stopping cleans up observers so subsequent activation does not mutate stopped coordinator.
         await coordinator2.stop()
         trustBox2.set(false)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertTrue(coordinator2.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertTrue(coordinator2.isAccessibilityTrusted)
     }
 
     func testRefreshAccessibilityStatusFalseToTrueUpgradesEventMonitorOnlyOnce() async throws {
@@ -2092,6 +2090,7 @@ final class BobClipEndToEndTests: XCTestCase {
         )
         let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
         let persistence = CoreDataPersistenceStore(stack: stack)
+        let presenter = RecordingSettingsPresenter()
 
         let coordinator = try AppCoordinator(
             defaultsStore: defaultsStore,
@@ -2101,6 +2100,7 @@ final class BobClipEndToEndTests: XCTestCase {
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: eventMonitor,
+            settingsPresenter: presenter,
             accessibilityTrustProvider: { trustBox.get() },
             accessibilityUpgradeRetryDelaysNanoseconds: [10_000_000],
             startLocalHTTPServerOnLaunch: false,
@@ -2113,10 +2113,10 @@ final class BobClipEndToEndTests: XCTestCase {
         XCTAssertEqual(backend.startCount, 1)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
 
-        // Transition false -> true via SettingsViewModel.refreshAccessibilityStatus()
+        // Transition false -> true via Settings IPC refresh request
         // (same path as clicking Refresh or returning to Settings window).
         trustBox.set(true)
-        coordinator.settingsViewModel.refreshAccessibilityStatus()
+        presenter.simulateClientMessage(.refreshAccessibility(requestID: UUID()))
 
         let deadline = Date(timeIntervalSinceNow: 1.0)
         while eventMonitor.activeCaptureMode != .cgEventTap && Date() < deadline {
@@ -2125,7 +2125,7 @@ final class BobClipEndToEndTests: XCTestCase {
         // Wait briefly to confirm no duplicate restart task fires after upgrade completes.
         try await Task.sleep(nanoseconds: 150_000_000)
 
-        XCTAssertTrue(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertTrue(coordinator.isAccessibilityTrusted)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
         XCTAssertEqual(backend.startCount, 2, "Should restart event monitor exactly once on false->true refresh")
     }
@@ -2151,6 +2151,7 @@ final class BobClipEndToEndTests: XCTestCase {
         )
         let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
         let persistence = CoreDataPersistenceStore(stack: stack)
+        let presenter = RecordingSettingsPresenter()
 
         let coordinator = try AppCoordinator(
             defaultsStore: defaultsStore,
@@ -2160,6 +2161,7 @@ final class BobClipEndToEndTests: XCTestCase {
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: eventMonitor,
+            settingsPresenter: presenter,
             accessibilityTrustProvider: { trustBox.get() },
             startLocalHTTPServerOnLaunch: false,
             startEventMonitorOnLaunch: true,
@@ -2167,14 +2169,13 @@ final class BobClipEndToEndTests: XCTestCase {
         )
         await coordinator.start()
         defer {
-            coordinator.settingsWindowController.close()
             coordinator.popupController.dismiss()
             Task { await coordinator.stop() }
         }
 
         coordinator.showSettings(pane: "General")
         await coordinator.triggerAppear(overrideText: "revoke test")
-        XCTAssertEqual(coordinator.settingsWindowController.window?.isVisible, true)
+        XCTAssertEqual(presenter.showSettingsPanes, ["General"])
         XCTAssertTrue(coordinator.popupController.isVisible)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .cgEventTap)
 
@@ -2182,12 +2183,13 @@ final class BobClipEndToEndTests: XCTestCase {
         coordinator.handleAccessibilitySystemNotification()
 
         let downgradeDeadline = Date(timeIntervalSinceNow: 1.5)
-        while (eventMonitor.activeCaptureMode != .nsEventMonitor || coordinator.settingsViewModel.isAccessibilityTrusted)
+        while (eventMonitor.activeCaptureMode != .nsEventMonitor || coordinator.isAccessibilityTrusted)
             && Date() < downgradeDeadline {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertFalse(coordinator.popupController.isVisible)
-        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertFalse(coordinator.isAccessibilityTrusted)
+        XCTAssertEqual(presenter.lastAccessibilityStatus?.isTrusted, false)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
         XCTAssertEqual(backend.startCount, 2)
 
@@ -2219,6 +2221,7 @@ final class BobClipEndToEndTests: XCTestCase {
             scriptRunner: RecordingScriptRunner(),
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: em2,
+            settingsPresenter: RecordingSettingsPresenter(),
             accessibilityTrustProvider: { trustBox2.get() },
             accessibilityUpgradeRetryDelaysNanoseconds: [200_000_000, 200_000_000],
             startLocalHTTPServerOnLaunch: false,
@@ -2245,7 +2248,7 @@ final class BobClipEndToEndTests: XCTestCase {
         }
         try await Task.sleep(nanoseconds: 250_000_000)
 
-        XCTAssertFalse(coordinator2.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertFalse(coordinator2.isAccessibilityTrusted)
         XCTAssertEqual(em2.activeCaptureMode, .nsEventMonitor)
         XCTAssertEqual(backend2.startCount, 3, "Revoking mid-upgrade must cancel retry 2 and perform exactly one downgrade restart")
     }
@@ -2296,6 +2299,7 @@ final class BobClipEndToEndTests: XCTestCase {
             pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
             eventMonitor: eventMonitor,
             popupController: popupController,
+            settingsPresenter: RecordingSettingsPresenter(),
             accessibilityTrustProvider: { trustBox.get() },
             accessibilityUpgradeRetryDelaysNanoseconds: [20_000_000],
             startLocalHTTPServerOnLaunch: false,
@@ -2304,7 +2308,6 @@ final class BobClipEndToEndTests: XCTestCase {
         )
         await coordinator.start()
         defer {
-            coordinator.settingsWindowController.close()
             popupController.dismiss()
             Task { await coordinator.stop() }
         }
@@ -2322,7 +2325,7 @@ final class BobClipEndToEndTests: XCTestCase {
         while !eventMonitor.hasPrivilegedEventAccess && Date() < grantDeadline {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertTrue(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertTrue(coordinator.isAccessibilityTrusted)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
         XCTAssertTrue(eventMonitor.hasPrivilegedEventAccess)
 
@@ -2344,7 +2347,7 @@ final class BobClipEndToEndTests: XCTestCase {
             && Date() < revokeDeadline {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertFalse(coordinator.settingsViewModel.isAccessibilityTrusted)
+        XCTAssertFalse(coordinator.isAccessibilityTrusted)
         XCTAssertEqual(eventMonitor.activeCaptureMode, .nsEventMonitor)
         XCTAssertFalse(eventMonitor.hasPrivilegedEventAccess)
     }
@@ -2537,7 +2540,14 @@ final class BobClipEndToEndTests: XCTestCase {
             Task { await coordinator.stop() }
         }
 
-        let vm = coordinator.settingsViewModel
+        let snapshot = await coordinator.buildHostSnapshot()
+        let vm = SettingsViewModel(
+            defaultsStore: coordinator.defaultsStore,
+            userDefaults: userDefaults,
+            iconRenderer: coordinator.iconRenderer,
+            isRemoteMode: true
+        )
+        vm.applyHostSnapshot(snapshot)
         XCTAssertEqual(vm.layoutItems.count, 9, "Expected 8 built-ins + bundled NextAI Translator")
 
         var builtInSymbols = Set<String>()
@@ -2561,6 +2571,395 @@ final class BobClipEndToEndTests: XCTestCase {
             XCTAssertNotNil(rendered, "Expected synchronous icon render for \(item.canonical)")
         }
         XCTAssertEqual(builtInSymbols.count, 8)
+    }
+
+    // MARK: - Out-of-Process Settings UI & SwiftUI Isolation Tests
+
+    func testMainBobClipBinaryDoesNotLinkSwiftUIFramework() throws {
+        let binaryURL = try XCTUnwrap(
+            locateBuiltExecutable(named: "BobClip"),
+            "Expected built BobClip executable next to test bundle or under .build/"
+        )
+
+        let process = Process()
+        let stdoutPipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/otool")
+        process.arguments = ["-L", binaryURL.path]
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+
+        XCTAssertEqual(process.terminationStatus, 0)
+        let data = try stdoutPipe.fileHandleForReading.readToEnd() ?? Data()
+        let output = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(output.isEmpty)
+        XCTAssertFalse(
+            output.localizedCaseInsensitiveContains("SwiftUI"),
+            "Main BobClip daemon binary must NOT link SwiftUI.framework:\n\(output)"
+        )
+    }
+
+    func testOutOfProcessSettingsIPCBidirectionalSyncAndDebugConsoleStream() async throws {
+        let suite = "com.bobclip.integration.settingsipc.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            userDefaults.removePersistentDomain(forName: suite)
+            BobClipL10n.shared.setLanguage(.system)
+        }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.appLanguage = .english
+        BobClipL10n.shared.setLanguage(.english)
+
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+        let isolatedLogger = DebugConsoleLogger(capacity: 200)
+        isolatedLogger.isPaused = false
+        isolatedLogger.log(level: .info, category: "Init", message: "Buffered initial entry")
+
+        let trustBox = TrustFlagBox(false)
+        let presenter = OutOfProcessSettingsPresenter(logger: isolatedLogger)
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            iconRenderer: IconRenderer(userDefaults: userDefaults, allowHttpIcons: false),
+            statusHUDController: StatusHUDController(),
+            settingsPresenter: presenter,
+            logger: isolatedLogger,
+            accessibilityTrustProvider: { trustBox.get() },
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: false,
+            checkAccessibilityOnLaunch: false
+        )
+
+        await coordinator.start()
+        let socketPath = try presenter.ensureServerRunning()
+
+        let client = SettingsUnixSocketClient(socketPath: socketPath)
+        let remoteDefaultsSuite = "com.bobclip.integration.settingsipc.remote.\(UUID().uuidString)"
+        let remoteDefaults = try XCTUnwrap(UserDefaults(suiteName: remoteDefaultsSuite))
+        defer {
+            client.close()
+            remoteDefaults.removePersistentDomain(forName: remoteDefaultsSuite)
+            Task { await coordinator.stop() }
+        }
+
+        let remoteVM = SettingsViewModel(
+            defaultsStore: DefaultsStore(defaults: remoteDefaults),
+            userDefaults: remoteDefaults,
+            iconRenderer: IconRenderer(userDefaults: remoteDefaults, allowHttpIcons: false),
+            isRemoteMode: true
+        )
+        let remoteDebugVM = DebugConsoleViewModel(
+            isRemoteMode: true,
+            capacity: 200,
+            onRemoteCommand: { command in
+                client.send(.debugConsoleCommand(command))
+            }
+        )
+
+        remoteVM.onUpdateGeneral = { patch in
+            client.send(.updateGeneral(patch, requestID: UUID()))
+        }
+        remoteVM.onSaveLayoutItems = { items in
+            client.send(.saveLayoutItems(items, requestID: UUID()))
+        }
+        remoteVM.onSaveOptionValues = { extID, values in
+            client.send(.saveOptionValues(extensionID: extID, values: values, requestID: UUID()))
+        }
+        remoteVM.onSaveAppRules = { rules in
+            client.send(.saveAppRules(rules, requestID: UUID()))
+        }
+        remoteVM.onSaveWebsiteRules = { rules in
+            client.send(.saveWebsiteRules(rules, requestID: UUID()))
+        }
+        remoteVM.onInstallFromSnippet = { snippet in
+            client.send(.installFromSnippet(snippet: snippet, requestID: UUID()))
+        }
+
+        @MainActor
+        final class RemoteSyncState {
+            var receivedSnapshot = false
+            var receivedPersistenceUpdates = 0
+            var receivedDebugSnapshot = false
+        }
+        let syncState = RemoteSyncState()
+        client.onMessage = { message in
+            Task { @MainActor in
+                switch message {
+                case .hostSnapshot(let snapshot):
+                    remoteVM.applyHostSnapshot(snapshot)
+                    syncState.receivedSnapshot = true
+                case .accessibilityChanged(let isTrusted, let isAdHocSigned):
+                    remoteVM.applyRemoteAccessibility(isTrusted: isTrusted, isAdHocSigned: isAdHocSigned)
+                case .enabledChanged(let enabled):
+                    remoteVM.applyRemoteEnabled(enabled)
+                case .languageChanged(let language):
+                    remoteVM.applyRemoteLanguage(language)
+                case .persistenceUpdated(let persistenceSnapshot):
+                    remoteVM.applyPersistenceSnapshot(persistenceSnapshot)
+                    syncState.receivedPersistenceUpdates += 1
+                case .debugConsoleSnapshot(let entries, let isPaused, let showPrivateData):
+                    remoteDebugVM.applyRemoteSnapshot(
+                        entries: entries,
+                        isPaused: isPaused,
+                        showPrivateData: showPrivateData
+                    )
+                    syncState.receivedDebugSnapshot = true
+                case .debugConsoleEntry(let entry):
+                    remoteDebugVM.appendRemoteEntry(entry)
+                default:
+                    break
+                }
+            }
+        }
+
+        try client.connect()
+        client.send(.ready(pid: Darwin.getpid()))
+
+        let snapshotDeadline = Date(timeIntervalSinceNow: 2.0)
+        while !syncState.receivedSnapshot && Date() < snapshotDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(syncState.receivedSnapshot)
+        XCTAssertEqual(remoteVM.layoutItems.count, 8)
+        XCTAssertFalse(remoteVM.isAccessibilityTrusted)
+
+        // 1. General settings, language, and hotkey sync UI -> Host
+        remoteVM.popupPosition = .below
+        remoteVM.dragTriggerEnabled = false
+        remoteVM.appLanguage = .spanish
+        let shortcut = HotkeyShortcut(keyCode: 8, keyDisplay: "C", modifiers: [.command, .shift])
+        remoteVM.appearHotkey = shortcut
+        let barrier1 = await client.flushBarrier(timeout: 2.0)
+        XCTAssertTrue(barrier1)
+
+        XCTAssertEqual(coordinator.defaultsStore.popupPosition, .below)
+        XCTAssertFalse(coordinator.defaultsStore.dragTriggerEnabled)
+        XCTAssertEqual(coordinator.defaultsStore.appLanguage, .spanish)
+        XCTAssertEqual(BobClipL10n.shared.currentLanguage, .spanish)
+        XCTAssertEqual(HotkeyShortcut.load(from: userDefaults, key: HotkeyShortcut.appearDefaultsKey), shortcut)
+        XCTAssertEqual(coordinator.hotKeyController.currentAppearShortcut, shortcut)
+
+        // 2. Layout tree mutation sync UI -> Host
+        _ = remoteVM.createFolder(title: "IPC Folder")
+        let barrier2 = await client.flushBarrier(timeout: 2.0)
+        XCTAssertTrue(barrier2)
+        let persistedItems = try await coordinator.persistenceStore.loadLayoutItems()
+        XCTAssertTrue(persistedItems.contains(where: { $0.kind == .folder && $0.customTitle == "IPC Folder" }))
+
+        // 3. Snippet install UI -> Host -> Persistence push back to UI
+        let previousUpdates = syncState.receivedPersistenceUpdates
+        remoteVM.onInstallFromSnippet?("// #popclip\n// name: IPCSnippet\nreturn popclip.input.text.toUpperCase();")
+        let installDeadline = Date(timeIntervalSinceNow: 3.0)
+        while syncState.receivedPersistenceUpdates == previousUpdates && Date() < installDeadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertTrue(coordinator.installedPackagesByID.values.contains(where: { $0.summary.name == "IPCSnippet" }))
+        XCTAssertTrue(remoteVM.packagesByExtensionID.values.contains(where: { $0.name == "IPCSnippet" }))
+
+        // 4. Accessibility trust push Host -> UI
+        trustBox.set(true)
+        coordinator.reconcileAccessibilityTrust()
+        let trustDeadline = Date(timeIntervalSinceNow: 2.0)
+        while !remoteVM.isAccessibilityTrusted && Date() < trustDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(remoteVM.isAccessibilityTrusted)
+
+        // 5. Live DebugConsoleLogger streaming + pause/clear commands
+        client.send(.setDebugConsoleSubscribed(true))
+        let debugSnapshotDeadline = Date(timeIntervalSinceNow: 2.0)
+        while !syncState.receivedDebugSnapshot && Date() < debugSnapshotDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(syncState.receivedDebugSnapshot)
+        XCTAssertTrue(remoteDebugVM.entries.contains(where: { $0.message == "Buffered initial entry" }))
+
+        isolatedLogger.log(level: .warning, category: "LiveIPC", message: "Streamed live message")
+        let liveLogDeadline = Date(timeIntervalSinceNow: 2.0)
+        while !remoteDebugVM.entries.contains(where: { $0.message == "Streamed live message" }) && Date() < liveLogDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(remoteDebugVM.entries.contains(where: { $0.message == "Streamed live message" }))
+
+        remoteDebugVM.togglePause()
+        let pauseBarrier = await client.flushBarrier(timeout: 2.0)
+        XCTAssertTrue(pauseBarrier)
+        XCTAssertTrue(isolatedLogger.isPaused)
+
+        remoteDebugVM.togglePause()
+        let resumeBarrier = await client.flushBarrier(timeout: 2.0)
+        XCTAssertTrue(resumeBarrier)
+        XCTAssertFalse(isolatedLogger.isPaused)
+
+        remoteDebugVM.clear()
+        let clearBarrier = await client.flushBarrier(timeout: 2.0)
+        XCTAssertTrue(clearBarrier)
+        XCTAssertTrue(isolatedLogger.entries().isEmpty)
+        XCTAssertTrue(remoteDebugVM.entries.isEmpty)
+
+        client.send(.setDebugConsoleSubscribed(false))
+        client.close()
+        await coordinator.stop()
+    }
+
+    func testBobClipSettingsHelperProcessLaunchesHandshakesAndAutoExitsOnClose() async throws {
+        let helperURL = try XCTUnwrap(
+            locateBuiltExecutable(named: "BobClipSettings"),
+            "Expected built BobClipSettings executable next to test bundle or under .build/"
+        )
+
+        let suite = "com.bobclip.integration.settingshelper.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        let stack = try CoreDataStack(mode: .inMemory, defaults: defaultsStore)
+        let persistence = CoreDataPersistenceStore(stack: stack)
+        let presenter = OutOfProcessSettingsPresenter(
+            executableURLProvider: { helperURL },
+            idleExitDelayOverride: 0.2
+        )
+
+        var readyPID: Int32?
+        presenter.onClientReady = { _, pid in
+            readyPID = pid
+        }
+
+        let coordinator = try AppCoordinator(
+            defaultsStore: defaultsStore,
+            userDefaults: userDefaults,
+            persistenceStore: persistence,
+            keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
+            scriptRunner: RecordingScriptRunner(),
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            iconRenderer: IconRenderer(userDefaults: userDefaults, allowHttpIcons: false),
+            statusHUDController: StatusHUDController(),
+            settingsPresenter: presenter,
+            startLocalHTTPServerOnLaunch: false,
+            startEventMonitorOnLaunch: false,
+            checkAccessibilityOnLaunch: false
+        )
+
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+
+        XCTAssertTrue(presenter.launchHelperIfNeeded())
+        let readyDeadline = Date(timeIntervalSinceNow: 5.0)
+        while readyPID == nil && Date() < readyDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNotNil(readyPID, "BobClipSettings helper did not complete .ready IPC handshake")
+        XCTAssertTrue(presenter.isHelperRunning)
+
+        // Request graceful shutdown -> helper flushes barrier and exits cleanly with status 0.
+        presenter.broadcast(.shutdown)
+        let exitDeadline = Date(timeIntervalSinceNow: 5.0)
+        while presenter.isHelperRunning && Date() < exitDeadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        // Give terminationHandler a moment to deliver status onto MainActor.
+        let statusDeadline = Date(timeIntervalSinceNow: 2.0)
+        while presenter.lastHelperTerminationStatus == nil && Date() < statusDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertFalse(presenter.isHelperRunning)
+        XCTAssertEqual(presenter.lastHelperTerminationStatus, 0)
+        await coordinator.stop()
+    }
+
+    private func locateBuiltExecutable(named name: String) -> URL? {
+        let fm = FileManager.default
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let testBundleParent = Bundle(for: type(of: self)).bundleURL.deletingLastPathComponent()
+
+        let candidates: [URL] = [
+            testBundleParent.appendingPathComponent(name),
+            testBundleParent.appendingPathComponent("\(name).app/Contents/MacOS/\(name)"),
+            testBundleParent.appendingPathComponent("BobClip.app/Contents/MacOS/\(name)"),
+            testBundleParent.appendingPathComponent("BobClip.app/Contents/Helpers/\(name).app/Contents/MacOS/\(name)"),
+            repoRoot.appendingPathComponent(".build/debug/\(name)"),
+            repoRoot.appendingPathComponent(".build/arm64-apple-macosx/debug/\(name)"),
+            repoRoot.appendingPathComponent(".build/x86_64-apple-macosx/debug/\(name)"),
+            repoRoot.appendingPathComponent(".build/release/\(name)")
+        ]
+
+        return candidates.first { fm.isExecutableFile(atPath: $0.path) }
+    }
+}
+
+@MainActor
+private final class RecordingSettingsPresenter: SettingsUIPresenting {
+    var onClientMessage: (@MainActor (UUID, SettingsUIToHostMessage) -> Void)?
+    var snapshotProvider: (@MainActor () async -> SettingsHostSnapshot)?
+
+    private(set) var showSettingsPanes: [String?] = []
+    private(set) var showIconPickerCount = 0
+    private(set) var showDebugConsoleCount = 0
+    private(set) var lastAccessibilityStatus: (isTrusted: Bool, isAdHocSigned: Bool)?
+    private(set) var lastEnabled: Bool?
+    private(set) var lastLanguage: AppLanguage?
+    private(set) var lastPersistenceSnapshot: SettingsPersistenceSnapshot?
+    private(set) var sentMessages: [(UUID, SettingsHostToUIMessage)] = []
+    private(set) var broadcastMessages: [SettingsHostToUIMessage] = []
+    private(set) var stopCount = 0
+
+    func showSettings(pane: String?) {
+        showSettingsPanes.append(pane)
+    }
+
+    func showIconPicker(
+        initialSpecifier: String?,
+        targetItemID: UUID?,
+        onSelect: (@MainActor @Sendable (ParsedIconSpecifier) -> Void)?
+    ) {
+        showIconPickerCount += 1
+    }
+
+    func showDebugConsole() {
+        showDebugConsoleCount += 1
+    }
+
+    func notifyAccessibilityChanged(isTrusted: Bool, isAdHocSigned: Bool) {
+        lastAccessibilityStatus = (isTrusted, isAdHocSigned)
+    }
+
+    func notifyEnabledChanged(_ enabled: Bool) {
+        lastEnabled = enabled
+    }
+
+    func notifyLanguageChanged(_ language: AppLanguage) {
+        lastLanguage = language
+    }
+
+    func notifyPersistenceUpdated(_ snapshot: SettingsPersistenceSnapshot) {
+        lastPersistenceSnapshot = snapshot
+    }
+
+    func send(_ message: SettingsHostToUIMessage, to clientID: UUID) {
+        sentMessages.append((clientID, message))
+    }
+
+    func broadcast(_ message: SettingsHostToUIMessage) {
+        broadcastMessages.append(message)
+    }
+
+    func stop() {
+        stopCount += 1
+    }
+
+    func simulateClientMessage(_ message: SettingsUIToHostMessage, clientID: UUID = UUID()) {
+        onClientMessage?(clientID, message)
     }
 }
 

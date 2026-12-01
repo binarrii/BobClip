@@ -1,16 +1,17 @@
 import AppKit
 import ApplicationServices
 import BobClipCore
-import Combine
 import CoreGraphics
 import ExtensionsRuntime
 import Foundation
 import PlatformServices
+import PopupUISystem
+import Security
 import SelectionEngine
-import UISystem
 
 /// Central application coordinator wiring `SelectionEngine`, `ExtensionsRuntime`,
-/// `PlatformServices`, `UISystem`, menu bar controls, hotkeys, and local HTTP / URL routing.
+/// `PlatformServices`, `PopupUISystem`, menu bar controls, hotkeys, out-of-process Settings IPC,
+/// and local HTTP / URL routing.
 @MainActor
 public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboardActionHost {
     public typealias HTTPTransport = @Sendable (HTTPRequestSpec) async throws -> HTTPResponseSpec
@@ -20,6 +21,10 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     public static let inceptionExtensionIdentifier = "app.bobclip.inception"
     public static let inceptionActionIdentifier = "bobclip.inception.install"
     public static let seededBundledExtensionIDsKey = "BobClipSeededBundledExtensionIDs"
+
+    private static let iconFileExtensions: Set<String> = [
+        "png", "svg", "icns", "pdf", "jpg", "jpeg", "tiff", "tif", "webp", "gif", "ico"
+    ]
 
     // MARK: - Subsystem Dependencies
 
@@ -43,11 +48,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     public let spinnerController: SpinnerWindowController
     public let largeTextController: LargeTextWindowController
     public let statusHUDController: StatusHUDController
-    public let settingsViewModel: SettingsViewModel
-    public let settingsWindowController: SettingsWindowController
-    public let iconPickerWindowController: IconPickerWindowController
-    public let debugConsoleWindowController: DebugConsoleWindowController
-    public let sourceViewerWindowController: SourceViewerWindowController
+    public let settingsPresenter: any SettingsUIPresenting
     public let layoutItemEditorPopover: LayoutItemEditorPopover
     public let statusItemController: StatusItemController
     public let loginItemController: LoginItemController
@@ -59,8 +60,10 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     private let urlOpener: URLOpener
     private let keyComboPoster: KeyComboPoster
     private let accessibilityTrustProvider: @Sendable () -> Bool
+    private let accessibilityPermissionResetter: @Sendable (String) async -> Bool
     private let accessibilityUpgradeRetryDelaysNanoseconds: [UInt64]
     private let accessibilityNotificationFollowUpDelaysNanoseconds: [UInt64]
+    private let bundleIdentifier: String
     private let extensionsDirectory: URL
     private let bundledExtensionsDirectory: URL?
     private let startLocalHTTPServerOnLaunch: Bool
@@ -72,6 +75,8 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
 
     public private(set) var isStarted = false
     public private(set) var isEnabled: Bool
+    public private(set) var isAccessibilityTrusted: Bool
+    public let isAdHocSigned: Bool
     public private(set) var lastSelectionContext: SelectionContext?
     public private(set) var installedPackagesByID: [String: ParsedExtensionPackage] = [:]
     private var activeActionsByDescriptorID: [UUID: (action: ActionDefinition, options: [String: OptionValueModel])] = [:]
@@ -90,11 +95,12 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     private var accessibilityTransitionKind: AccessibilityTransitionKind?
     private var accessibilityNotificationObserver: NSObjectProtocol?
     private var appDidBecomeActiveObserver: NSObjectProtocol?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     private var lastObservedSystemAccessibilityTrust: Bool
     private var isRestartingEventMonitor = false
     private var activeExecutionToken: CancellationToken?
     private var lastTriggerContext: SelectionContext?
-    private var cancellables: Set<AnyCancellable> = []
+    private var settingsMessageQueueTail: Task<Void, Never>?
 
     // MARK: - Initialization
 
@@ -119,11 +125,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         spinnerController: SpinnerWindowController = .shared,
         largeTextController: LargeTextWindowController = .shared,
         statusHUDController: StatusHUDController = .shared,
-        settingsViewModel: SettingsViewModel? = nil,
-        settingsWindowController: SettingsWindowController? = nil,
-        iconPickerWindowController: IconPickerWindowController = .shared,
-        debugConsoleWindowController: DebugConsoleWindowController = .shared,
-        sourceViewerWindowController: SourceViewerWindowController = .shared,
+        settingsPresenter: (any SettingsUIPresenting)? = nil,
         layoutItemEditorPopover: LayoutItemEditorPopover = LayoutItemEditorPopover(),
         statusItemController: StatusItemController? = nil,
         loginItemController: LoginItemController? = nil,
@@ -136,6 +138,9 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         urlOpener: URLOpener? = nil,
         keyComboPoster: KeyComboPoster? = nil,
         accessibilityTrustProvider: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() },
+        adHocSignatureProvider: @escaping @Sendable () -> Bool = { AppCoordinator.currentProcessIsAdHocSigned() },
+        accessibilityPermissionResetter: (@Sendable (String) async -> Bool)? = nil,
+        bundleIdentifier: String = AppInfo.bundleIdentifier,
         accessibilityUpgradeRetryDelaysNanoseconds: [UInt64] = [200_000_000, 400_000_000, 800_000_000, 1_200_000_000],
         accessibilityNotificationFollowUpDelaysNanoseconds: [UInt64] = [200_000_000, 600_000_000],
         startLocalHTTPServerOnLaunch: Bool = true,
@@ -174,16 +179,10 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             }
         )
         let resolvedActionExecutor = actionExecutor ?? ActionExecutor(systemServices: resolvedSystemServices)
-        let resolvedIconRenderer = iconRenderer ?? IconRenderer(userDefaults: userDefaults)
+        let resolvedIconRenderer = iconRenderer ?? IconRenderer(userDefaults: userDefaults, maxMemoryCacheEntries: 64)
         let resolvedAuthCoordinator = authCallbackCoordinator ?? DefaultAuthCallbackCoordinator(keychain: keychainService)
-        let resolvedSettingsVM = settingsViewModel ?? SettingsViewModel(
-            defaultsStore: defaultsStore,
-            userDefaults: userDefaults,
-            persistenceStore: resolvedPersistence,
-            accessibilityTrustProvider: accessibilityTrustProvider,
-            iconRenderer: resolvedIconRenderer
-        )
-        let resolvedSettingsWC = settingsWindowController ?? SettingsWindowController(viewModel: resolvedSettingsVM)
+        let resolvedSettingsPresenter = settingsPresenter ?? OutOfProcessSettingsPresenter(logger: logger)
+        let initialTrust = accessibilityTrustProvider()
 
         self.defaultsStore = defaultsStore
         self.userDefaults = userDefaults
@@ -205,11 +204,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         self.spinnerController = spinnerController
         self.largeTextController = largeTextController
         self.statusHUDController = statusHUDController
-        self.settingsViewModel = resolvedSettingsVM
-        self.settingsWindowController = resolvedSettingsWC
-        self.iconPickerWindowController = iconPickerWindowController
-        self.debugConsoleWindowController = debugConsoleWindowController
-        self.sourceViewerWindowController = sourceViewerWindowController
+        self.settingsPresenter = resolvedSettingsPresenter
         self.layoutItemEditorPopover = layoutItemEditorPopover
         self.statusItemController = statusItemController ?? StatusItemController(defaultsStore: defaultsStore)
         self.loginItemController = loginItemController ?? LoginItemController(defaultsStore: defaultsStore, logger: logger)
@@ -219,6 +214,8 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         self.bundledExtensionsDirectory = bundledExtensionsDirectory
         self.logger = logger
         self.isEnabled = defaultsStore.isEnabled
+        self.isAccessibilityTrusted = initialTrust
+        self.isAdHocSigned = adHocSignatureProvider()
         self.startLocalHTTPServerOnLaunch = startLocalHTTPServerOnLaunch
         self.startEventMonitorOnLaunch = startEventMonitorOnLaunch
 
@@ -262,12 +259,16 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         }
         self.keyComboPoster = keyComboPoster ?? Self.defaultPostKeyCombo
         self.accessibilityTrustProvider = accessibilityTrustProvider
+        self.accessibilityPermissionResetter = accessibilityPermissionResetter ?? Self.defaultResetAccessibilityPermission
+        self.bundleIdentifier = bundleIdentifier
         self.accessibilityUpgradeRetryDelaysNanoseconds = accessibilityUpgradeRetryDelaysNanoseconds
         self.accessibilityNotificationFollowUpDelaysNanoseconds = accessibilityNotificationFollowUpDelaysNanoseconds
-        self.lastObservedSystemAccessibilityTrust = accessibilityTrustProvider()
+        self.lastObservedSystemAccessibilityTrust = initialTrust
         self.checkAccessibilityOnLaunch = checkAccessibilityOnLaunch
-        self.accessibilitySettingsOpener = accessibilitySettingsOpener ?? { [weak resolvedSettingsVM] in
-            resolvedSettingsVM?.openAccessibilitySystemSettings()
+        self.accessibilitySettingsOpener = accessibilitySettingsOpener ?? {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
         }
 
         super.init()
@@ -312,9 +313,11 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         statusItemController.setVisible(defaultsStore.showMenuBarIcon)
 
         hotKeyController.configure(
-            appear: settingsViewModel.appearHotkey,
-            popupAgain: settingsViewModel.popupAgainHotkey
+            appear: HotkeyShortcut.load(from: userDefaults, key: HotkeyShortcut.appearDefaultsKey),
+            popupAgain: HotkeyShortcut.load(from: userDefaults, key: HotkeyShortcut.popupAgainDefaultsKey)
         )
+
+        installMemoryPressureHandler()
 
         if startEventMonitorOnLaunch {
             startEventStreamLoop()
@@ -335,6 +338,21 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         if checkAccessibilityOnLaunch {
             handleLaunchAccessibilityPermissionCheck()
         }
+    }
+
+    private func installMemoryPressureHandler() {
+        memoryPressureSource?.cancel()
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical],
+            queue: .main
+        )
+        source.setEventHandler { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.iconRenderer.clearMemoryCache()
+            }
+        }
+        source.resume()
+        memoryPressureSource = source
     }
 
     /// Stops event monitoring, HTTP server, and dismisses any active popup/overlays.
@@ -369,10 +387,15 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             NotificationCenter.default.removeObserver(observer)
             appDidBecomeActiveObserver = nil
         }
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
+        settingsMessageQueueTail?.cancel()
+        settingsMessageQueueTail = nil
         activeExecutionToken?.cancel()
         activeExecutionToken = nil
         hotKeyController.unregisterAll()
         httpServer.stop()
+        settingsPresenter.stop()
         popupController.dismiss()
         spinnerController.hide()
     }
@@ -380,30 +403,40 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     public func setEnabled(_ enabled: Bool) {
         isEnabled = enabled
         defaultsStore.isEnabled = enabled
-        if settingsViewModel.isEnabled != enabled {
-            settingsViewModel.isEnabled = enabled
-        }
         statusItemController.updateEnabledState(enabled)
+        settingsPresenter.notifyEnabledChanged(enabled)
         if !enabled {
             popupController.dismiss()
         }
     }
 
+    public func setAppLanguage(_ language: AppLanguage) {
+        defaultsStore.appLanguage = language
+        BobClipL10n.shared.setLanguage(language)
+        statusItemController.refreshLocalizedTitles()
+        settingsPresenter.notifyLanguageChanged(language)
+    }
+
     // MARK: - User & Scripting Actions
 
     public func showSettings(pane: String? = nil) {
-        settingsWindowController.showSettings(pane: pane)
+        settingsPresenter.showSettings(pane: pane)
     }
 
     public func showIconPicker(
         initialSpecifier: String? = nil,
-        onSelect: ((ParsedIconSpecifier) -> Void)? = nil
+        targetItemID: UUID? = nil,
+        onSelect: (@MainActor @Sendable (ParsedIconSpecifier) -> Void)? = nil
     ) {
-        iconPickerWindowController.showIconPicker(initialSpecifier: initialSpecifier, onSelect: onSelect)
+        settingsPresenter.showIconPicker(
+            initialSpecifier: initialSpecifier,
+            targetItemID: targetItemID,
+            onSelect: onSelect
+        )
     }
 
     public func showDebugConsole() {
-        debugConsoleWindowController.showDebugConsole()
+        settingsPresenter.showDebugConsole()
     }
 
     public func triggerAppear(overrideText: String? = nil) async {
@@ -492,10 +525,6 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     }
 
     public func reloadInstalledExtensionsAndSettings() async {
-        var packagesMap: [String: ExtensionPackageSummary] = Dictionary(
-            uniqueKeysWithValues: BuiltInExtensionsCatalog.allPackages.map { ($0.id, $0) }
-        )
-        var filesMap: [String: [LoadedPackageFile]] = [:]
         var parsedMap: [String: ParsedExtensionPackage] = [:]
 
         do {
@@ -503,8 +532,6 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             for stored in storedPackages {
                 if let parsed = parseStoredPackage(stored) {
                     parsedMap[parsed.summary.id] = parsed
-                    packagesMap[parsed.summary.id] = parsed.summary
-                    filesMap[parsed.summary.id] = parsed.files
                     actionExecutor.registerPackage(parsed)
                 }
             }
@@ -513,9 +540,82 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         }
 
         installedPackagesByID = parsedMap
-        settingsViewModel.packagesByExtensionID = packagesMap
-        settingsViewModel.filesByExtensionID = filesMap
-        await settingsViewModel.loadFromPersistence()
+        await notifySettingsPersistenceUpdated()
+    }
+
+    public func buildHostSnapshot() async -> SettingsHostSnapshot {
+        let general = SettingsGeneralSnapshot(
+            isEnabled: isEnabled,
+            appLanguage: defaultsStore.appLanguage,
+            showMenuBarIcon: defaultsStore.showMenuBarIcon,
+            launchAtLogin: defaultsStore.launchAtLogin,
+            appearHotkey: HotkeyShortcut.load(from: userDefaults, key: HotkeyShortcut.appearDefaultsKey),
+            popupAgainHotkey: HotkeyShortcut.load(from: userDefaults, key: HotkeyShortcut.popupAgainDefaultsKey),
+            popupPosition: defaultsStore.popupPosition,
+            popupTheme: defaultsStore.popupTheme,
+            popupSize: defaultsStore.popupSize,
+            presentationMode: defaultsStore.presentationMode,
+            dragTriggerEnabled: defaultsStore.dragTriggerEnabled,
+            doubleClickTriggerEnabled: defaultsStore.doubleClickTriggerEnabled,
+            shiftClickTriggerEnabled: defaultsStore.shiftClickTriggerEnabled,
+            holdTriggerEnabled: defaultsStore.holdTriggerEnabled,
+            addressBarTriggerEnabled: defaultsStore.addressBarTriggerEnabled,
+            appRuleMode: defaultsStore.appRuleMode,
+            isAccessibilityTrusted: isAccessibilityTrusted,
+            isAdHocSigned: isAdHocSigned
+        )
+        let persistence = await buildPersistenceSnapshot()
+        return SettingsHostSnapshot(
+            metadata: HostAppMetadata.current(isAdHocSigned: isAdHocSigned),
+            general: general,
+            persistence: persistence
+        )
+    }
+
+    public func buildPersistenceSnapshot() async -> SettingsPersistenceSnapshot {
+        let layoutItems = (try? await persistenceStore.loadLayoutItems()) ?? []
+        let appRules = (try? await persistenceStore.loadAppRules()) ?? []
+        let websiteRules = (try? await persistenceStore.loadWebsiteRules()) ?? []
+
+        var packagesByID: [String: ExtensionPackageSummary] = Dictionary(
+            uniqueKeysWithValues: BuiltInExtensionsCatalog.allPackages.map { ($0.id, $0) }
+        )
+        var iconFilesByID: [String: [LoadedPackageFileDTO]] = [:]
+
+        for (extID, parsed) in installedPackagesByID {
+            packagesByID[extID] = parsed.summary
+            let iconDTOs = parsed.files
+                .filter { file in
+                    guard !file.isDirectory else { return false }
+                    let ext = (file.relativePath as NSString).pathExtension.lowercased()
+                    return Self.iconFileExtensions.contains(ext)
+                }
+                .map { LoadedPackageFileDTO($0) }
+            if !iconDTOs.isEmpty {
+                iconFilesByID[extID] = iconDTOs
+            }
+        }
+
+        var optionValuesByID: [String: [String: OptionValueModel]] = [:]
+        for extID in packagesByID.keys {
+            if let opts = try? await persistenceStore.loadOptionValues(extensionIdentifier: extID), !opts.isEmpty {
+                optionValuesByID[extID] = opts
+            }
+        }
+
+        return SettingsPersistenceSnapshot(
+            layoutItems: layoutItems.sorted { $0.sortKey < $1.sortKey },
+            packages: Array(packagesByID.values).sorted { $0.id < $1.id },
+            optionValuesByExtensionID: optionValuesByID,
+            appRules: appRules,
+            websiteRules: websiteRules,
+            iconFilesByExtensionID: iconFilesByID
+        )
+    }
+
+    private func notifySettingsPersistenceUpdated() async {
+        let snapshot = await buildPersistenceSnapshot()
+        settingsPresenter.notifyPersistenceUpdated(snapshot)
     }
 
     private func seedBundledExtensionsIfNeeded() async {
@@ -774,10 +874,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         activeActionsByDescriptorID.removeAll()
         activeInceptionMatchesByDescriptorID.removeAll()
 
-        var layoutItems = (try? await persistenceStore.loadLayoutItems()) ?? []
-        if layoutItems.isEmpty {
-            layoutItems = settingsViewModel.layoutItems
-        }
+        let layoutItems = (try? await persistenceStore.loadLayoutItems()) ?? []
 
         var optionCache: [String: [String: OptionValueModel]] = [:]
         var descriptors: [PopupBarItemDescriptor] = []
@@ -1202,131 +1299,241 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             }
         }
 
-        settingsViewModel.onInstallFromFile = { [weak self] url in
-            guard let self else { return }
-            Task { @MainActor in
-                do {
-                    _ = try await self.installExtension(at: url)
-                } catch {
-                    self.statusHUDController.show(style: .failure(error.localizedDescription))
-                }
-            }
-        }
-        settingsViewModel.onInstallFromSnippet = { [weak self] snippet in
-            guard let self else { return }
-            Task { @MainActor in
-                do {
-                    _ = try await self.installSnippet(snippet)
-                } catch {
-                    self.statusHUDController.show(style: .failure(error.localizedDescription))
-                }
-            }
-        }
-        settingsViewModel.onRefreshAccessibility = { [weak self] in
-            self?.reconcileAccessibilityTrust()
-        }
-        settingsViewModel.onViewSource = { [weak self] package, files in
-            self?.sourceViewerWindowController.showSource(for: package, files: files)
-        }
-        settingsViewModel.onOpenIconPicker = { [weak self] itemID in
-            guard let self else { return }
-            let existing = self.findLayoutItem(id: itemID, in: self.settingsViewModel.layoutItems)
-            let initialSpec = existing
-                .flatMap { self.settingsViewModel.effectiveIcon(for: $0) }
-                .map {
-                    IconSpecifierParser.format(
-                        ParsedIconSpecifier(
-                            specifier: $0,
-                            extra: IconExtraModifiers(colorHex: existing?.options["colorHex"]?.stringValue)
-                        )
-                    )
-                }
-            self.showIconPicker(initialSpecifier: initialSpec) { [weak self] parsed in
-                self?.settingsViewModel.updateItem(
-                    id: itemID,
-                    title: nil,
-                    presentation: nil,
-                    colorHex: parsed.extra.colorHex,
-                    customIcon: parsed.specifier
+        settingsPresenter.snapshotProvider = { [weak self] in
+            guard let self else {
+                return SettingsHostSnapshot(
+                    metadata: HostAppMetadata.current(),
+                    general: SettingsGeneralSnapshot(),
+                    persistence: SettingsPersistenceSnapshot()
                 )
             }
-        }
-        settingsViewModel.onOpenDebugConsole = { [weak self] in
-            self?.showDebugConsole()
+            return await self.buildHostSnapshot()
         }
 
-        settingsViewModel.$isEnabled
-            .dropFirst()
-            .sink { [weak self] enabled in
-                guard let self, self.isEnabled != enabled else { return }
-                self.setEnabled(enabled)
-            }
-            .store(in: &cancellables)
-
-        settingsViewModel.$appLanguage
-            .dropFirst()
-            .sink { [weak self] language in
-                BobClipL10n.shared.setLanguage(language)
-                self?.statusItemController.refreshLocalizedTitles()
-            }
-            .store(in: &cancellables)
-
-        settingsViewModel.$showMenuBarIcon
-            .dropFirst()
-            .sink { [weak self] visible in
-                self?.statusItemController.setVisible(visible)
-            }
-            .store(in: &cancellables)
-
-        settingsViewModel.$launchAtLogin
-            .dropFirst()
-            .sink { [weak self] enabled in
-                _ = self?.loginItemController.sync(enabled: enabled)
-            }
-            .store(in: &cancellables)
-
-        settingsViewModel.$appearHotkey
-            .dropFirst()
-            .sink { [weak self] shortcut in
-                _ = self?.hotKeyController.register(hotkey: shortcut, kind: .appear)
-            }
-            .store(in: &cancellables)
-
-        settingsViewModel.$popupAgainHotkey
-            .dropFirst()
-            .sink { [weak self] shortcut in
-                _ = self?.hotKeyController.register(hotkey: shortcut, kind: .popupAgain)
-            }
-            .store(in: &cancellables)
-
-        settingsViewModel.$isAccessibilityTrusted
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] trusted in
-                guard let self else { return }
-                self.lastObservedSystemAccessibilityTrust = trusted
-                if trusted {
-                    self.scheduleEventMonitorAccessibilityUpgrade(reason: "Accessibility grant")
-                } else {
-                    self.handleAccessibilityRevoked(reason: "Accessibility revoked", shouldRestartMonitor: true)
-                }
-            }
-            .store(in: &cancellables)
-
-        Publishers.MergeMany(
-            settingsViewModel.$dragTriggerEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            settingsViewModel.$doubleClickTriggerEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            settingsViewModel.$shiftClickTriggerEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            settingsViewModel.$holdTriggerEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher(),
-            settingsViewModel.$addressBarTriggerEnabled.dropFirst().map { _ in () }.eraseToAnyPublisher()
-        )
-        .sink { [weak self] _ in
+        settingsPresenter.onClientMessage = { [weak self] clientID, message in
             guard let self else { return }
-            Task { @MainActor in
-                await self.eventMonitor.applyDefaults(self.defaultsStore)
+            let previousTask = self.settingsMessageQueueTail
+            var createdTask: Task<Void, Never>?
+            let nextTask = Task { @MainActor [weak self] in
+                await previousTask?.value
+                guard let self else { return }
+                defer {
+                    if self.settingsMessageQueueTail == createdTask {
+                        self.settingsMessageQueueTail = nil
+                    }
+                }
+                await self.handleSettingsClientMessage(message, from: clientID)
+            }
+            createdTask = nextTask
+            self.settingsMessageQueueTail = nextTask
+        }
+    }
+
+    private func handleSettingsClientMessage(_ message: SettingsUIToHostMessage, from clientID: UUID) async {
+        switch message {
+        case .ready, .setDebugConsoleSubscribed:
+            break
+
+        case .ping(let requestID):
+            settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+
+        case .updateGeneral(let patch, let requestID):
+            await applyGeneralPatch(patch)
+            settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+
+        case .saveLayoutItems(let items, let requestID):
+            do {
+                try await persistenceStore.saveLayoutItems(items)
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+            } catch {
+                logger.log(level: .error, category: "Persistence", message: "Failed to save layout items: \(error.localizedDescription)")
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: error.localizedDescription), to: clientID)
+            }
+
+        case .saveOptionValues(let extensionID, let values, let requestID):
+            do {
+                try await persistenceStore.saveOptionValues(values, extensionIdentifier: extensionID)
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+            } catch {
+                logger.log(level: .error, category: "Persistence", message: "Failed to save option values: \(error.localizedDescription)")
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: error.localizedDescription), to: clientID)
+            }
+
+        case .saveAppRules(let rules, let requestID):
+            do {
+                try await persistenceStore.saveAppRules(rules)
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+            } catch {
+                logger.log(level: .error, category: "Persistence", message: "Failed to save app rules: \(error.localizedDescription)")
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: error.localizedDescription), to: clientID)
+            }
+
+        case .saveWebsiteRules(let rules, let requestID):
+            do {
+                try await persistenceStore.saveWebsiteRules(rules)
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+            } catch {
+                logger.log(level: .error, category: "Persistence", message: "Failed to save website rules: \(error.localizedDescription)")
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: error.localizedDescription), to: clientID)
+            }
+
+        case .installFromFile(let path, let requestID):
+            do {
+                _ = try await installExtension(at: URL(fileURLWithPath: path))
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+            } catch {
+                statusHUDController.show(style: .failure(error.localizedDescription))
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: error.localizedDescription), to: clientID)
+            }
+
+        case .installFromSnippet(let snippet, let requestID):
+            do {
+                _ = try await installSnippet(snippet)
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+            } catch {
+                statusHUDController.show(style: .failure(error.localizedDescription))
+                settingsPresenter.send(.ack(requestID: requestID, errorMessage: error.localizedDescription), to: clientID)
+            }
+
+        case .requestPackageFiles(let extensionID, let requestID):
+            let fileDTOs: [LoadedPackageFileDTO]
+            if let parsed = installedPackagesByID[extensionID] {
+                fileDTOs = parsed.files.map { LoadedPackageFileDTO($0) }
+            } else if let stored = try? await persistenceStore.loadPackage(identifier: extensionID) {
+                fileDTOs = stored.files.map { LoadedPackageFileDTO(relativePath: $0.path, data: $0.data, isDirectory: false) }
+            } else {
+                fileDTOs = []
+            }
+            settingsPresenter.send(
+                .packageFilesResponse(requestID: requestID, extensionID: extensionID, files: fileDTOs),
+                to: clientID
+            )
+
+        case .refreshAccessibility(let requestID):
+            reconcileAccessibilityTrust()
+            settingsPresenter.send(
+                .accessibilityChanged(isTrusted: isAccessibilityTrusted, isAdHocSigned: isAdHocSigned),
+                to: clientID
+            )
+            settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+
+        case .resetAccessibilityPermission(let requestID):
+            let trimmedID = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            let didReset: Bool
+            if trimmedID.isEmpty {
+                didReset = false
+            } else {
+                didReset = await accessibilityPermissionResetter(trimmedID)
+            }
+            reconcileAccessibilityTrust()
+            accessibilitySettingsOpener()
+            settingsPresenter.send(
+                .resetAccessibilityResponse(
+                    requestID: requestID,
+                    didReset: didReset,
+                    isTrusted: isAccessibilityTrusted
+                ),
+                to: clientID
+            )
+
+        case .debugConsoleCommand(let command):
+            switch command {
+            case .setPaused(let paused):
+                logger.isPaused = paused
+            case .setShowPrivateData(let showPrivateData):
+                logger.showPrivateData = showPrivateData
+                defaultsStore.debugShowPrivateData = showPrivateData
+            case .clear:
+                logger.clear()
+            }
+
+        case .iconPickerSelected(_, let targetItemID, let specifier, let colorHex):
+            guard let targetItemID else { return }
+            do {
+                var items = try await persistenceStore.loadLayoutItems()
+                LayoutTreeMutator.updateItem(
+                    id: targetItemID,
+                    title: nil,
+                    presentation: nil,
+                    normalizedColorHex: colorHex,
+                    updateColorHex: colorHex != nil,
+                    kind: nil,
+                    customIcon: specifier,
+                    in: &items
+                )
+                try await persistenceStore.saveLayoutItems(items)
+                await notifySettingsPersistenceUpdated()
+            } catch {
+                logger.log(level: .error, category: "Persistence", message: "Failed to update item icon: \(error.localizedDescription)")
             }
         }
-        .store(in: &cancellables)
+    }
+
+    private func applyGeneralPatch(_ patch: SettingsGeneralPatch) async {
+        if let enabled = patch.isEnabled, enabled != isEnabled {
+            setEnabled(enabled)
+        }
+        if let language = patch.appLanguage {
+            defaultsStore.appLanguage = language
+            BobClipL10n.shared.setLanguage(language)
+            statusItemController.refreshLocalizedTitles()
+        }
+        if let showMenuBarIcon = patch.showMenuBarIcon {
+            defaultsStore.showMenuBarIcon = showMenuBarIcon
+            statusItemController.setVisible(showMenuBarIcon)
+        }
+        if let launchAtLogin = patch.launchAtLogin {
+            defaultsStore.launchAtLogin = launchAtLogin
+            _ = loginItemController.sync(enabled: launchAtLogin)
+        }
+        if case .set(let shortcut) = patch.appearHotkey {
+            HotkeyShortcut.save(shortcut, to: userDefaults, key: HotkeyShortcut.appearDefaultsKey)
+            _ = hotKeyController.register(hotkey: shortcut, kind: .appear)
+        }
+        if case .set(let shortcut) = patch.popupAgainHotkey {
+            HotkeyShortcut.save(shortcut, to: userDefaults, key: HotkeyShortcut.popupAgainDefaultsKey)
+            _ = hotKeyController.register(hotkey: shortcut, kind: .popupAgain)
+        }
+        if let popupPosition = patch.popupPosition {
+            defaultsStore.popupPosition = popupPosition
+        }
+        if let popupTheme = patch.popupTheme {
+            defaultsStore.popupTheme = popupTheme
+        }
+        if let popupSize = patch.popupSize {
+            defaultsStore.popupSize = popupSize
+        }
+        if let presentationMode = patch.presentationMode {
+            defaultsStore.presentationMode = presentationMode
+        }
+        if let appRuleMode = patch.appRuleMode {
+            defaultsStore.appRuleMode = appRuleMode
+        }
+
+        var triggersChanged = false
+        if let drag = patch.dragTriggerEnabled {
+            defaultsStore.dragTriggerEnabled = drag
+            triggersChanged = true
+        }
+        if let dbl = patch.doubleClickTriggerEnabled {
+            defaultsStore.doubleClickTriggerEnabled = dbl
+            triggersChanged = true
+        }
+        if let shift = patch.shiftClickTriggerEnabled {
+            defaultsStore.shiftClickTriggerEnabled = shift
+            triggersChanged = true
+        }
+        if let hold = patch.holdTriggerEnabled {
+            defaultsStore.holdTriggerEnabled = hold
+            triggersChanged = true
+        }
+        if let addr = patch.addressBarTriggerEnabled {
+            defaultsStore.addressBarTriggerEnabled = addr
+            triggersChanged = true
+        }
+        if triggersChanged {
+            await eventMonitor.applyDefaults(defaultsStore)
+        }
     }
 
     private func startEventStreamLoop() {
@@ -1348,8 +1555,8 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     }
 
     private func currentPolicyConfiguration() async -> PolicyConfiguration {
-        let appRules = (try? await persistenceStore.loadAppRules()) ?? settingsViewModel.appRules
-        let websiteRules = (try? await persistenceStore.loadWebsiteRules()) ?? settingsViewModel.websiteRules
+        let appRules = (try? await persistenceStore.loadAppRules()) ?? []
+        let websiteRules = (try? await persistenceStore.loadWebsiteRules()) ?? []
         return PolicyConfiguration(defaults: defaultsStore, appRules: appRules, websiteRules: websiteRules)
     }
 
@@ -1451,9 +1658,10 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     public func handleLaunchAccessibilityPermissionCheck() -> LaunchAccessibilityAction {
         let isTrusted = accessibilityTrustProvider()
         lastObservedSystemAccessibilityTrust = isTrusted
-        if settingsViewModel.isAccessibilityTrusted != isTrusted {
-            settingsViewModel.isAccessibilityTrusted = isTrusted
+        if isAccessibilityTrusted != isTrusted {
+            isAccessibilityTrusted = isTrusted
         }
+        settingsPresenter.notifyAccessibilityChanged(isTrusted: isTrusted, isAdHocSigned: isAdHocSigned)
 
         if isTrusted {
             return .alreadyTrusted
@@ -1476,16 +1684,17 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         let transitionedToUntrusted = lastObservedSystemAccessibilityTrust && !nowTrusted
         lastObservedSystemAccessibilityTrust = nowTrusted
 
-        let vmWasTrusted = settingsViewModel.isAccessibilityTrusted
-        if vmWasTrusted != nowTrusted {
-            settingsViewModel.isAccessibilityTrusted = nowTrusted
+        let wasTrusted = isAccessibilityTrusted
+        if wasTrusted != nowTrusted {
+            isAccessibilityTrusted = nowTrusted
+            settingsPresenter.notifyAccessibilityChanged(isTrusted: nowTrusted, isAdHocSigned: isAdHocSigned)
         }
 
         if nowTrusted && isStarted && startEventMonitorOnLaunch
             && (transitionedToTrusted || !eventMonitor.hasPrivilegedEventAccess) {
             scheduleEventMonitorAccessibilityUpgrade(reason: "Accessibility capture upgrade")
         } else if !nowTrusted {
-            let needsDowngrade = transitionedToUntrusted || vmWasTrusted || eventMonitor.hasPrivilegedEventAccess
+            let needsDowngrade = transitionedToUntrusted || wasTrusted || eventMonitor.hasPrivilegedEventAccess
             handleAccessibilityRevoked(
                 reason: "Accessibility capture downgrade",
                 shouldRestartMonitor: needsDowngrade
@@ -1591,7 +1800,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
                 try? await Task.sleep(nanoseconds: delay)
             }
             guard !Task.isCancelled, isStarted, startEventMonitorOnLaunch,
-                  (accessibilityTrustProvider() || settingsViewModel.isAccessibilityTrusted) else {
+                  (accessibilityTrustProvider() || isAccessibilityTrusted) else {
                 return
             }
 
@@ -1722,47 +1931,72 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     }
 
     private func presentInlineEditor(for descriptor: PopupBarItemDescriptor) {
-        guard let item = findLayoutItem(id: descriptor.layoutItemId, in: settingsViewModel.layoutItems) else {
-            return
-        }
-        let callbacks = LayoutItemEditorPopover.Callbacks(
-            onUpdate: { [weak self] title, presentation, colorHex, kind in
-                self?.settingsViewModel.updateItem(
-                    id: item.id,
-                    title: title,
-                    presentation: presentation,
-                    colorHex: colorHex,
-                    kind: kind
-                )
-            },
-            onDuplicate: { [weak self] in
-                _ = self?.settingsViewModel.duplicateItem(id: item.id)
-            },
-            onRemove: { [weak self] in
-                self?.settingsViewModel.deleteItem(id: item.id)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let items = (try? await self.persistenceStore.loadLayoutItems()) ?? []
+            guard let item = LayoutTreeMutator.findItem(id: descriptor.layoutItemId, in: items) else {
+                return
             }
-        )
 
-        if popupController.showInlineEditor(
-            layoutItemEditorPopover,
-            for: item,
-            defaultTitle: descriptor.title,
-            callbacks: callbacks
-        ) {
-            return
-        }
+            let callbacks = LayoutItemEditorPopover.Callbacks(
+                onUpdate: { [weak self] title, presentation, colorHex, kind in
+                    guard let self else { return }
+                    Task { @MainActor in
+                        var current = (try? await self.persistenceStore.loadLayoutItems()) ?? []
+                        LayoutTreeMutator.updateItem(
+                            id: item.id,
+                            title: title,
+                            presentation: presentation,
+                            normalizedColorHex: colorHex,
+                            updateColorHex: colorHex != nil,
+                            kind: kind,
+                            in: &current
+                        )
+                        try? await self.persistenceStore.saveLayoutItems(current)
+                        await self.notifySettingsPersistenceUpdated()
+                    }
+                },
+                onDuplicate: { [weak self] in
+                    guard let self else { return }
+                    Task { @MainActor in
+                        var current = (try? await self.persistenceStore.loadLayoutItems()) ?? []
+                        _ = LayoutTreeMutator.duplicateItem(id: item.id, in: &current)
+                        try? await self.persistenceStore.saveLayoutItems(current)
+                        await self.notifySettingsPersistenceUpdated()
+                    }
+                },
+                onRemove: { [weak self] in
+                    guard let self else { return }
+                    Task { @MainActor in
+                        var current = (try? await self.persistenceStore.loadLayoutItems()) ?? []
+                        LayoutTreeMutator.deleteItem(id: item.id, from: &current)
+                        try? await self.persistenceStore.saveLayoutItems(current)
+                        await self.notifySettingsPersistenceUpdated()
+                    }
+                }
+            )
 
-        guard let anchorView = settingsWindowController.window?.contentView ?? NSApp.keyWindow?.contentView else {
-            return
+            if self.popupController.showInlineEditor(
+                self.layoutItemEditorPopover,
+                for: item,
+                defaultTitle: descriptor.title,
+                callbacks: callbacks
+            ) {
+                return
+            }
+
+            guard let anchorView = NSApp.keyWindow?.contentView else {
+                return
+            }
+            let rect = NSRect(x: anchorView.bounds.midX - 10, y: anchorView.bounds.midY - 10, width: 20, height: 20)
+            self.layoutItemEditorPopover.show(
+                for: item,
+                defaultTitle: descriptor.title,
+                relativeTo: rect,
+                of: anchorView,
+                callbacks: callbacks
+            )
         }
-        let rect = NSRect(x: anchorView.bounds.midX - 10, y: anchorView.bounds.midY - 10, width: 20, height: 20)
-        layoutItemEditorPopover.show(
-            for: item,
-            defaultTitle: descriptor.title,
-            relativeTo: rect,
-            of: anchorView,
-            callbacks: callbacks
-        )
     }
 
     private func handleLargeTextOverlayAction(_ action: OverlayAction) {
@@ -1887,7 +2121,6 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             return builtIn
         }
         return installedPackagesByID[canonical]?.summary
-            ?? settingsViewModel.packagesByExtensionID[canonical]
     }
 
     private func resolvedOptions(
@@ -1937,14 +2170,6 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         return result
     }
 
-    private func findLayoutItem(id: UUID, in items: [LayoutItemModel]) -> LayoutItemModel? {
-        for item in items {
-            if item.id == id { return item }
-            if let nested = findLayoutItem(id: id, in: item.children) { return nested }
-        }
-        return nil
-    }
-
     private func currentModifierFlags() -> ModifierFlags {
         var flags: ModifierFlags = []
         let nsFlags = NSEvent.modifierFlags
@@ -1953,6 +2178,173 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         if nsFlags.contains(.option) { flags.insert(.option) }
         if nsFlags.contains(.command) { flags.insert(.command) }
         return flags
+    }
+
+    // MARK: - Code Signature & TCC Helpers
+
+    private nonisolated static let cachedCurrentProcessIsAdHocSigned: Bool = computeCurrentProcessIsAdHocSigned()
+
+    public nonisolated static func currentProcessIsAdHocSigned() -> Bool {
+        cachedCurrentProcessIsAdHocSigned
+    }
+
+    private nonisolated static func computeCurrentProcessIsAdHocSigned() -> Bool {
+        var selfCode: SecCode?
+        guard SecCodeCopySelf(SecCSFlags(), &selfCode) == errSecSuccess, let selfCode else {
+            return false
+        }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(selfCode, SecCSFlags(), &staticCode) == errSecSuccess, let staticCode else {
+            return false
+        }
+        var infoCF: CFDictionary?
+        let status = SecCodeCopySigningInformation(
+            staticCode,
+            SecCSFlags(rawValue: kSecCSSigningInformation),
+            &infoCF
+        )
+        guard status == errSecSuccess,
+              let info = infoCF as? [String: Any],
+              let flagsRaw = info[kSecCodeInfoFlags as String] as? UInt32 else {
+            return false
+        }
+        return SecCodeSignatureFlags(rawValue: flagsRaw).contains(.adhoc)
+    }
+
+    private nonisolated static func defaultResetAccessibilityPermission(bundleIdentifier: String) async -> Bool {
+        await runProcessWithTimeout(
+            executablePath: "/usr/bin/tccutil",
+            arguments: ["reset", "Accessibility", bundleIdentifier],
+            timeoutSeconds: 5.0
+        )
+    }
+
+    private nonisolated static func runProcessWithTimeout(
+        executablePath: String,
+        arguments: [String],
+        timeoutSeconds: TimeInterval = 5.0
+    ) async -> Bool {
+        final class ProcessCompletionState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var finished = false
+            private var timeoutTask: Task<Void, Never>?
+            private var stderrBytes = Data()
+            private let maxStderrBytes = 4096
+
+            func setTimeoutTask(_ task: Task<Void, Never>) {
+                let alreadyFinished: Bool = lock.withLock {
+                    if finished { return true }
+                    timeoutTask = task
+                    return false
+                }
+                if alreadyFinished {
+                    task.cancel()
+                }
+            }
+
+            func appendStderr(_ data: Data) {
+                guard !data.isEmpty else { return }
+                lock.withLock {
+                    guard stderrBytes.count < maxStderrBytes else { return }
+                    let remaining = maxStderrBytes - stderrBytes.count
+                    stderrBytes.append(data.prefix(remaining))
+                }
+            }
+
+            func finishIfNeeded() -> (didClaim: Bool, stderrText: String) {
+                let (claimed, text, taskToCancel): (Bool, String, Task<Void, Never>?) = lock.withLock {
+                    guard !finished else { return (false, "", nil) }
+                    finished = true
+                    let task = timeoutTask
+                    timeoutTask = nil
+                    let text = String(data: stderrBytes, encoding: .utf8)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return (true, text, task)
+                }
+                taskToCancel?.cancel()
+                return (claimed, text)
+            }
+        }
+
+        let boundedTimeout = max(0.05, timeoutSeconds)
+        let timeoutNanoseconds = UInt64(boundedTimeout * 1_000_000_000)
+        return await withCheckedContinuation { continuation in
+            let state = ProcessCompletionState()
+            let process = Process()
+            let stderrPipe = Pipe()
+            let stderrHandle = stderrPipe.fileHandleForReading
+
+            process.executableURL = URL(fileURLWithPath: executablePath)
+            process.arguments = arguments
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = stderrPipe
+
+            stderrHandle.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                } else {
+                    state.appendStderr(chunk)
+                }
+            }
+
+            process.terminationHandler = { proc in
+                stderrHandle.readabilityHandler = nil
+                let trailing = (try? stderrHandle.readToEnd()) ?? Data()
+                state.appendStderr(trailing)
+                try? stderrHandle.close()
+
+                let outcome = state.finishIfNeeded()
+                guard outcome.didClaim else { return }
+
+                let succeeded = proc.terminationReason == .exit && proc.terminationStatus == 0
+                if !succeeded {
+                    let detail = outcome.stderrText.isEmpty ? "" : " (\(outcome.stderrText))"
+                    DebugConsoleLogger.shared.log(
+                        level: .warning,
+                        category: "Permissions",
+                        message: "Process \(executablePath) failed with status \(proc.terminationStatus)\(detail)"
+                    )
+                }
+                continuation.resume(returning: succeeded)
+            }
+
+            do {
+                try process.run()
+                try? stderrPipe.fileHandleForWriting.close()
+                let timer = Task.detached(priority: .utility) {
+                    try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+                    guard !Task.isCancelled else { return }
+                    let outcome = state.finishIfNeeded()
+                    guard outcome.didClaim else { return }
+                    stderrHandle.readabilityHandler = nil
+                    try? stderrHandle.close()
+                    if process.isRunning {
+                        process.terminate()
+                    }
+                    DebugConsoleLogger.shared.log(
+                        level: .warning,
+                        category: "Permissions",
+                        message: "Process \(executablePath) timed out after \(String(format: "%.2f", boundedTimeout))s"
+                    )
+                    continuation.resume(returning: false)
+                }
+                state.setTimeoutTask(timer)
+            } catch {
+                stderrHandle.readabilityHandler = nil
+                try? stderrHandle.close()
+                let outcome = state.finishIfNeeded()
+                if outcome.didClaim {
+                    DebugConsoleLogger.shared.log(
+                        level: .warning,
+                        category: "Permissions",
+                        message: "Failed to launch \(executablePath): \(error.localizedDescription)"
+                    )
+                    continuation.resume(returning: false)
+                }
+            }
+        }
     }
 
     // MARK: - Default System Transports

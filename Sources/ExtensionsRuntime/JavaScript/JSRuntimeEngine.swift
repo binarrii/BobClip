@@ -1624,6 +1624,8 @@ private final class ExecutionSession: @unchecked Sendable {
             timer.cancel()
         }
         timers.removeAll()
+        moduleCache.removeAll()
+        lastCapturedException = nil
         jsContext?.exceptionHandler = nil
         jsContext = nil
         vm = nil

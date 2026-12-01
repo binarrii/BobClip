@@ -3,8 +3,8 @@ import BobClipCore
 import ExtensionsRuntime
 import Foundation
 import PlatformServices
+import PopupUISystem
 import SelectionEngine
-import UISystem
 
 /// AppKit application delegate forwarding launch, URL scheme, and termination lifecycle to `AppCoordinator`.
 @MainActor
@@ -104,7 +104,7 @@ public enum AppShellBootstrap {
         SelectionEngineModule.moduleName,
         ExtensionsRuntimeModule.moduleName,
         PlatformServicesModule.moduleName,
-        UISystemModule.moduleName
+        PopupUISystemModule.moduleName
     ]
 
     private static var retainedDelegate: BobClipAppDelegate?

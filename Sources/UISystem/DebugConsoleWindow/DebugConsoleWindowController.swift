@@ -7,11 +7,17 @@ import SwiftUI
 public final class DebugConsoleWindowController: NSWindowController {
     public static let shared = DebugConsoleWindowController()
 
-    private let viewModel: DebugConsoleViewModel
+    public let viewModel: DebugConsoleViewModel
+    public var onVisibilityChanged: (@MainActor @Sendable (Bool) -> Void)?
     private nonisolated(unsafe) var languageObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var willCloseObserver: NSObjectProtocol?
 
-    public init(logger: DebugConsoleLogger = .shared) {
-        self.viewModel = DebugConsoleViewModel(logger: logger)
+    public convenience init(logger: DebugConsoleLogger = .shared) {
+        self.init(viewModel: DebugConsoleViewModel(logger: logger))
+    }
+
+    public init(viewModel: DebugConsoleViewModel) {
+        self.viewModel = viewModel
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 780, height: 460),
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
@@ -32,11 +38,23 @@ public final class DebugConsoleWindowController: NSWindowController {
                 self?.window?.title = BobClipL10n.shared.string("debug.window.title")
             }
         }
+        willCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.onVisibilityChanged?(false)
+            }
+        }
     }
 
     deinit {
         if let languageObserver {
             NotificationCenter.default.removeObserver(languageObserver)
+        }
+        if let willCloseObserver {
+            NotificationCenter.default.removeObserver(willCloseObserver)
         }
     }
 
@@ -50,5 +68,6 @@ public final class DebugConsoleWindowController: NSWindowController {
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        onVisibilityChanged?(true)
     }
 }

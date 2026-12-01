@@ -29,7 +29,7 @@ public struct SettingsView: View {
                 case .app:
                     AppsRulesSettingsPane(viewModel: viewModel)
                 case .about:
-                    AboutSettingsPane()
+                    AboutSettingsPane(hostMetadata: viewModel.hostMetadata)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -840,7 +840,20 @@ private struct AppsRulesSettingsPane: View {
 // MARK: - About Pane
 
 internal struct AboutSettingsPane: View {
+    var hostMetadata: HostAppMetadata? = nil
     @ObservedObject private var l10n = LocalizationStore.shared
+
+    private var displayedVersion: String {
+        hostMetadata?.version ?? AppInfo.version
+    }
+
+    private var displayedBuildNumber: String {
+        hostMetadata?.buildNumber ?? AppInfo.buildNumber
+    }
+
+    private var displayedBuildSummary: String {
+        hostMetadata?.buildSummaryString ?? AppInfo.buildSummaryString
+    }
 
     private var appIconImage: NSImage {
         if let named = NSImage(named: "AppIcon") ?? NSImage(named: "BobClip") {
@@ -869,13 +882,13 @@ internal struct AboutSettingsPane: View {
                 .font(.system(size: 22, weight: .bold))
                 .padding(.top, 16)
 
-            Text(l10n.format("settings.about.version_format", AppInfo.version, AppInfo.buildNumber))
+            Text(l10n.format("settings.about.version_format", displayedVersion, displayedBuildNumber))
                 .font(.system(size: 13))
                 .foregroundColor(.secondary)
                 .padding(.top, 10)
                 .textSelection(.enabled)
 
-            Text(AppInfo.buildSummaryString)
+            Text(displayedBuildSummary)
                 .font(.system(size: 13))
                 .foregroundColor(.secondary)
                 .padding(.top, 6)

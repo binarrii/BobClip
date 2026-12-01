@@ -2,7 +2,7 @@ import AppKit
 import BobClipCore
 import SwiftUI
 
-/// Live view model subscribing to `DebugConsoleLogger` for real-time diagnostics.
+/// Live view model subscribing to `DebugConsoleLogger` (local mode) or host IPC stream (remote mode) for real-time diagnostics.
 @MainActor
 public final class DebugConsoleViewModel: ObservableObject {
     @Published public var entries: [DebugLogEntry] = []
@@ -11,19 +11,58 @@ public final class DebugConsoleViewModel: ObservableObject {
     @Published public var searchQuery: String = ""
     @Published public var selectedLevel: DebugLogLevel?
 
-    private let logger: DebugConsoleLogger
+    public let isRemoteMode: Bool
+    public let capacity: Int
+    public var onRemoteCommand: (@MainActor @Sendable (DebugConsoleIPCCommand) -> Void)?
+
+    private let logger: DebugConsoleLogger?
     private var streamTask: Task<Void, Never>?
 
-    public init(logger: DebugConsoleLogger = .shared) {
-        self.logger = logger
-        self.isPaused = logger.isPaused
-        self.showPrivateData = logger.showPrivateData
-        self.entries = logger.entries()
-        startStreaming()
+    public init(
+        logger: DebugConsoleLogger = .shared,
+        isRemoteMode: Bool = false,
+        capacity: Int? = nil,
+        onRemoteCommand: (@MainActor @Sendable (DebugConsoleIPCCommand) -> Void)? = nil
+    ) {
+        self.logger = isRemoteMode ? nil : logger
+        self.isRemoteMode = isRemoteMode
+        self.capacity = max(1, capacity ?? logger.capacity)
+        self.onRemoteCommand = onRemoteCommand
+        if isRemoteMode {
+            self.isPaused = false
+            self.showPrivateData = false
+            self.entries = []
+        } else {
+            self.isPaused = logger.isPaused
+            self.showPrivateData = logger.showPrivateData
+            self.entries = logger.entries()
+            startStreaming()
+        }
     }
 
     deinit {
         streamTask?.cancel()
+    }
+
+    public func applyRemoteSnapshot(
+        entries: [DebugLogEntry],
+        isPaused: Bool,
+        showPrivateData: Bool
+    ) {
+        if entries.count > capacity {
+            self.entries = Array(entries.suffix(capacity))
+        } else {
+            self.entries = entries
+        }
+        self.isPaused = isPaused
+        self.showPrivateData = showPrivateData
+    }
+
+    public func appendRemoteEntry(_ entry: DebugLogEntry) {
+        entries.append(entry)
+        if entries.count > capacity {
+            entries.removeFirst(entries.count - capacity)
+        }
     }
 
     public var filteredEntries: [DebugLogEntry] {
@@ -45,17 +84,29 @@ public final class DebugConsoleViewModel: ObservableObject {
 
     public func togglePause() {
         isPaused.toggle()
-        logger.isPaused = isPaused
+        if isRemoteMode {
+            onRemoteCommand?(.setPaused(isPaused))
+        } else {
+            logger?.isPaused = isPaused
+        }
     }
 
     public func togglePrivateData() {
         showPrivateData.toggle()
-        logger.showPrivateData = showPrivateData
+        if isRemoteMode {
+            onRemoteCommand?(.setShowPrivateData(showPrivateData))
+        } else {
+            logger?.showPrivateData = showPrivateData
+        }
     }
 
     public func clear() {
-        logger.clear()
         entries.removeAll()
+        if isRemoteMode {
+            onRemoteCommand?(.clear)
+        } else {
+            logger?.clear()
+        }
     }
 
     public func formattedExportText() -> String {
@@ -83,14 +134,16 @@ public final class DebugConsoleViewModel: ObservableObject {
     }
 
     private func startStreaming() {
+        guard let logger else { return }
         streamTask?.cancel()
+        let maxEntries = capacity
         streamTask = Task { [weak self, logger] in
             let stream = logger.stream(replayBuffered: false)
             for await entry in stream {
                 guard !Task.isCancelled, let self else { break }
                 self.entries.append(entry)
-                if self.entries.count > logger.capacity {
-                    self.entries.removeFirst(self.entries.count - logger.capacity)
+                if self.entries.count > maxEntries {
+                    self.entries.removeFirst(self.entries.count - maxEntries)
                 }
             }
         }

@@ -19,7 +19,7 @@ public final class PopupPanelController: NSObject {
 
     private let iconRenderer: IconRenderer
     private let accessibilityTrustProvider: @Sendable () -> Bool
-    internal var privilegedMonitorInstallerOverride: (@MainActor () -> (flags: Any?, key: Any?)?)?
+    public var privilegedMonitorInstallerOverride: (@MainActor () -> (flags: Any?, key: Any?)?)?
     private var panel: NonActivatingPopupPanel?
     private var bubbleView: PopupBubbleView?
 
@@ -604,7 +604,7 @@ public final class PopupPanelController: NSObject {
         return panel?.childWindows?.contains(where: { $0.isVisible && $0.frame.contains(screenPoint) }) ?? false
     }
 
-    internal static func shouldDeferDismissForMultiClickContinuation(
+    public static func shouldDeferDismissForMultiClickContinuation(
         screenPoint: NSPoint,
         eventType: NSEvent.EventType,
         clickCount: Int,
@@ -628,7 +628,7 @@ public final class PopupPanelController: NSObject {
         return false
     }
 
-    internal func handleOutsideMouseEvent(
+    public func handleOutsideMouseEvent(
         screenPoint: NSPoint,
         eventType: NSEvent.EventType = .leftMouseDown,
         clickCount: Int = 1
@@ -762,7 +762,7 @@ public final class PopupPanelController: NSObject {
     /// Rejects malformed, zero-sized, off-screen, or wildly oversized AX selection rectangles
     /// (e.g. Chromium `AXBoundsForTextMarkerRange` artifacts on scrolled/zoomed pages) so
     /// popup placement reliably falls back to `anchorPoint` near the mouse cursor.
-    internal static func sanitizedSelectionBounds(
+    public static func sanitizedSelectionBounds(
         _ rect: CGRect?,
         anchorPoint: CGPoint?,
         screenFrames: [CGRect]

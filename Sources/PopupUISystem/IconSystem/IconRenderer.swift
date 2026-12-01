@@ -47,8 +47,7 @@ public final class IconRenderer: IconRendering, Sendable {
     private let cacheDirectory: URL?
     private let transport: IconFetchTransport
     private let memoryCache = OSAllocatedUnfairLock<[String: Data]>(initialState: [:])
-
-    private static let maxMemoryCacheEntries = 256
+    private let maxMemoryCacheEntries: Int
 
     public init(
         packageBaseURL: URL? = nil,
@@ -56,13 +55,19 @@ public final class IconRenderer: IconRendering, Sendable {
         userDefaults: UserDefaults = .standard,
         allowHttpIcons: Bool? = nil,
         cacheDirectory: URL? = nil,
-        transport: IconFetchTransport? = nil
+        transport: IconFetchTransport? = nil,
+        maxMemoryCacheEntries: Int = 256
     ) {
         self.packageBaseURL = packageBaseURL
         self.packageAssetLoader = packageAssetLoader
         self.policyReader = HttpIconsPolicyReader(userDefaults: userDefaults, explicitOverride: allowHttpIcons)
         self.cacheDirectory = cacheDirectory
         self.transport = transport ?? Self.defaultTransport
+        self.maxMemoryCacheEntries = max(8, maxMemoryCacheEntries)
+    }
+
+    public func clearMemoryCache() {
+        memoryCache.withLock { $0.removeAll() }
     }
 
     // MARK: - IconRendering Protocol
@@ -446,7 +451,7 @@ public final class IconRenderer: IconRendering, Sendable {
 
     private func storeInMemoryCache(_ data: Data, forKey key: String) {
         memoryCache.withLock { cache in
-            if cache.count >= Self.maxMemoryCacheEntries, let firstKey = cache.keys.first {
+            if cache.count >= maxMemoryCacheEntries, let firstKey = cache.keys.first {
                 cache.removeValue(forKey: firstKey)
             }
             cache[key] = data

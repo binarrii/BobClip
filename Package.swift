@@ -11,9 +11,11 @@ let package = Package(
         .library(name: "SelectionEngine", targets: ["SelectionEngine"]),
         .library(name: "ExtensionsRuntime", targets: ["ExtensionsRuntime"]),
         .library(name: "PlatformServices", targets: ["PlatformServices"]),
+        .library(name: "PopupUISystem", targets: ["PopupUISystem"]),
         .library(name: "UISystem", targets: ["UISystem"]),
         .library(name: "AppShell", targets: ["AppShell"]),
         .executable(name: "BobClip", targets: ["BobClip"]),
+        .executable(name: "BobClipSettings", targets: ["BobClipSettings"]),
         .executable(name: "BobClipEventMonitor", targets: ["BobClipEventMonitor"])
     ],
     targets: [
@@ -37,8 +39,13 @@ let package = Package(
             path: "Sources/PlatformServices"
         ),
         .target(
-            name: "UISystem",
+            name: "PopupUISystem",
             dependencies: ["BobClipCore"],
+            path: "Sources/PopupUISystem"
+        ),
+        .target(
+            name: "UISystem",
+            dependencies: ["BobClipCore", "PopupUISystem"],
             path: "Sources/UISystem"
         ),
         .target(
@@ -48,7 +55,7 @@ let package = Package(
                 "SelectionEngine",
                 "ExtensionsRuntime",
                 "PlatformServices",
-                "UISystem"
+                "PopupUISystem"
             ],
             path: "Sources/AppShell"
         ),
@@ -56,6 +63,11 @@ let package = Package(
             name: "BobClip",
             dependencies: ["AppShell", "BobClipCore"],
             path: "Sources/BobClip"
+        ),
+        .executableTarget(
+            name: "BobClipSettings",
+            dependencies: ["UISystem", "PopupUISystem", "BobClipCore"],
+            path: "Sources/BobClipSettings"
         ),
         .executableTarget(
             name: "BobClipEventMonitor",
@@ -84,7 +96,7 @@ let package = Package(
         ),
         .testTarget(
             name: "UISystemTests",
-            dependencies: ["UISystem", "BobClipCore"],
+            dependencies: ["UISystem", "PopupUISystem", "BobClipCore"],
             path: "Tests/UISystemTests"
         ),
         .testTarget(
@@ -95,6 +107,7 @@ let package = Package(
                 "SelectionEngine",
                 "ExtensionsRuntime",
                 "PlatformServices",
+                "PopupUISystem",
                 "UISystem"
             ],
             path: "Tests/BobClipIntegrationTests"

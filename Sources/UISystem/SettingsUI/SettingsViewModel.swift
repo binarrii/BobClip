@@ -2,76 +2,8 @@ import AppKit
 import ApplicationServices
 import BobClipCore
 import Foundation
+import PopupUISystem
 import Security
-
-/// Navigation panes exposed in BobClip's Settings window.
-public enum SettingsPane: String, CaseIterable, Sendable, Hashable, Identifiable {
-    case general = "General"
-    case actions = "Actions"
-    case app = "App"
-    case about = "About"
-
-    public var id: String { rawValue }
-
-    public var displayTitle: String {
-        switch self {
-        case .general: return BobClipL10n.shared.string("settings.pane.general")
-        case .actions: return BobClipL10n.shared.string("settings.pane.actions")
-        case .app: return BobClipL10n.shared.string("settings.pane.app")
-        case .about: return BobClipL10n.shared.string("settings.pane.about")
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .general: return "gearshape"
-        case .actions: return "square.grid.2x2"
-        case .app: return "app.badge"
-        case .about: return "info.circle"
-        }
-    }
-
-    /// Resolves `"General"`, `"Actions"`, `"App"`, `"About"`, or localized pane names case-insensitively.
-    public init?(paneName: String) {
-        let normalized = paneName
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        switch normalized {
-        case "general", "通用", "一般":
-            self = .general
-        case "actions", "extensions", "layout", "acciones", "操作", "動作":
-            self = .actions
-        case "app", "apps", "apps & rules", "rules", "apps y reglas", "应用与规则", "應用程式與規則":
-            self = .app
-        case "about", "acerca", "acerca de", "关于", "關於":
-            self = .about
-        default:
-            return nil
-        }
-    }
-}
-
-/// Global keyboard shortcut captured by `HotkeyRecorderField`.
-public struct HotkeyShortcut: Codable, Sendable, Equatable, Hashable {
-    public var keyCode: UInt16
-    public var keyDisplay: String
-    public var modifiers: ModifierFlags
-
-    public init(keyCode: UInt16, keyDisplay: String, modifiers: ModifierFlags) {
-        self.keyCode = keyCode
-        self.keyDisplay = keyDisplay
-        self.modifiers = modifiers
-    }
-
-    public var displayString: String {
-        var prefix = ""
-        if modifiers.contains(.control) { prefix += "⌃" }
-        if modifiers.contains(.option) { prefix += "⌥" }
-        if modifiers.contains(.shift) { prefix += "⇧" }
-        if modifiers.contains(.command) { prefix += "⌘" }
-        return "\(prefix)\(keyDisplay.uppercased())"
-    }
-}
 
 /// Lightweight descriptor for a running or recent macOS application shown in the Apps & Rules picker.
 public struct RunningAppInfo: Sendable, Equatable, Hashable, Identifiable {
@@ -89,70 +21,177 @@ public struct RunningAppInfo: Sendable, Equatable, Hashable, Identifiable {
 /// Observable state and business logic backing BobClip's SwiftUI Settings UI.
 @MainActor
 public final class SettingsViewModel: ObservableObject {
-    private static let appearHotkeyDefaultsKey = "BobClipAppearHotkey"
-    private static let popupAgainHotkeyDefaultsKey = "BobClipPopupAgainHotkey"
-
     private let defaultsStore: DefaultsStore
     private let userDefaults: UserDefaults
     private let persistenceStore: (any PersistenceStoring)?
     public let iconRenderer: IconRenderer
+    public let isRemoteMode: Bool
     private let accessibilityTrustProvider: @Sendable () -> Bool
     private let adHocSignatureProvider: @Sendable () -> Bool
     private let accessibilityPermissionResetter: @Sendable (String) async -> Bool
     private let accessibilitySettingsOpener: @MainActor @Sendable () -> Void
     private let bundleIdentifier: String
 
+    private var isApplyingRemoteSnapshot = false
+    private var loadedFullFilesExtensionIDs: Set<String> = []
+
+    // Host Metadata (populated via IPC in out-of-process Settings mode)
+    @Published public var hostMetadata: HostAppMetadata?
+
     // Navigation
     @Published public var selectedPane: SettingsPane = .general
 
     // General Settings
     @Published public var isEnabled: Bool {
-        didSet { defaultsStore.isEnabled = isEnabled }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(isEnabled: isEnabled))
+            } else {
+                defaultsStore.isEnabled = isEnabled
+            }
+        }
     }
     @Published public var appLanguage: AppLanguage {
         didSet {
-            defaultsStore.appLanguage = appLanguage
             BobClipL10n.shared.setLanguage(appLanguage)
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(appLanguage: appLanguage))
+            } else {
+                defaultsStore.appLanguage = appLanguage
+            }
         }
     }
     @Published public var showMenuBarIcon: Bool {
-        didSet { defaultsStore.showMenuBarIcon = showMenuBarIcon }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(showMenuBarIcon: showMenuBarIcon))
+            } else {
+                defaultsStore.showMenuBarIcon = showMenuBarIcon
+            }
+        }
     }
     @Published public var launchAtLogin: Bool {
-        didSet { defaultsStore.launchAtLogin = launchAtLogin }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(launchAtLogin: launchAtLogin))
+            } else {
+                defaultsStore.launchAtLogin = launchAtLogin
+            }
+        }
     }
     @Published public var appearHotkey: HotkeyShortcut? {
-        didSet { saveHotkey(appearHotkey, key: Self.appearHotkeyDefaultsKey) }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(appearHotkey: .set(appearHotkey)))
+            } else {
+                HotkeyShortcut.save(appearHotkey, to: userDefaults, key: HotkeyShortcut.appearDefaultsKey)
+            }
+        }
     }
     @Published public var popupAgainHotkey: HotkeyShortcut? {
-        didSet { saveHotkey(popupAgainHotkey, key: Self.popupAgainHotkeyDefaultsKey) }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(popupAgainHotkey: .set(popupAgainHotkey)))
+            } else {
+                HotkeyShortcut.save(popupAgainHotkey, to: userDefaults, key: HotkeyShortcut.popupAgainDefaultsKey)
+            }
+        }
     }
     @Published public var popupPosition: PopupPosition {
-        didSet { defaultsStore.popupPosition = popupPosition }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(popupPosition: popupPosition))
+            } else {
+                defaultsStore.popupPosition = popupPosition
+            }
+        }
     }
     @Published public var popupTheme: PopupTheme {
-        didSet { defaultsStore.popupTheme = popupTheme }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(popupTheme: popupTheme))
+            } else {
+                defaultsStore.popupTheme = popupTheme
+            }
+        }
     }
     @Published public var popupSize: PopupSize {
-        didSet { defaultsStore.popupSize = popupSize }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(popupSize: popupSize))
+            } else {
+                defaultsStore.popupSize = popupSize
+            }
+        }
     }
     @Published public var presentationMode: PresentationMode {
-        didSet { defaultsStore.presentationMode = presentationMode }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(presentationMode: presentationMode))
+            } else {
+                defaultsStore.presentationMode = presentationMode
+            }
+        }
     }
     @Published public var dragTriggerEnabled: Bool {
-        didSet { defaultsStore.dragTriggerEnabled = dragTriggerEnabled }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(dragTriggerEnabled: dragTriggerEnabled))
+            } else {
+                defaultsStore.dragTriggerEnabled = dragTriggerEnabled
+            }
+        }
     }
     @Published public var doubleClickTriggerEnabled: Bool {
-        didSet { defaultsStore.doubleClickTriggerEnabled = doubleClickTriggerEnabled }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(doubleClickTriggerEnabled: doubleClickTriggerEnabled))
+            } else {
+                defaultsStore.doubleClickTriggerEnabled = doubleClickTriggerEnabled
+            }
+        }
     }
     @Published public var shiftClickTriggerEnabled: Bool {
-        didSet { defaultsStore.shiftClickTriggerEnabled = shiftClickTriggerEnabled }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(shiftClickTriggerEnabled: shiftClickTriggerEnabled))
+            } else {
+                defaultsStore.shiftClickTriggerEnabled = shiftClickTriggerEnabled
+            }
+        }
     }
     @Published public var holdTriggerEnabled: Bool {
-        didSet { defaultsStore.holdTriggerEnabled = holdTriggerEnabled }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(holdTriggerEnabled: holdTriggerEnabled))
+            } else {
+                defaultsStore.holdTriggerEnabled = holdTriggerEnabled
+            }
+        }
     }
     @Published public var addressBarTriggerEnabled: Bool {
-        didSet { defaultsStore.addressBarTriggerEnabled = addressBarTriggerEnabled }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(addressBarTriggerEnabled: addressBarTriggerEnabled))
+            } else {
+                defaultsStore.addressBarTriggerEnabled = addressBarTriggerEnabled
+            }
+        }
     }
     @Published public var isAccessibilityTrusted: Bool = false {
         didSet {
@@ -177,19 +216,33 @@ public final class SettingsViewModel: ObservableObject {
 
     // Apps & Rules
     @Published public var appRuleMode: AppRuleMode {
-        didSet { defaultsStore.appRuleMode = appRuleMode }
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(appRuleMode: appRuleMode))
+            } else {
+                defaultsStore.appRuleMode = appRuleMode
+            }
+        }
     }
     @Published public var appRules: [AppRule] = []
     @Published public var websiteRules: [WebsiteRule] = []
     @Published public var runningApps: [RunningAppInfo] = []
 
-    // Integration hooks for AppShell
+    // Integration hooks for AppShell / Out-of-Process IPC
     public var onInstallFromFile: (@MainActor @Sendable (URL) -> Void)?
     public var onInstallFromSnippet: (@MainActor @Sendable (String) -> Void)?
     public var onViewSource: (@MainActor @Sendable (ExtensionPackageSummary, [LoadedPackageFile]) -> Void)?
     public var onOpenIconPicker: (@MainActor @Sendable (UUID) -> Void)?
     public var onOpenDebugConsole: (@MainActor @Sendable () -> Void)?
     public var onRefreshAccessibility: (@MainActor @Sendable () -> Void)?
+    public var onUpdateGeneral: (@MainActor @Sendable (SettingsGeneralPatch) -> Void)?
+    public var onSaveLayoutItems: (@MainActor @Sendable ([LayoutItemModel]) -> Void)?
+    public var onSaveOptionValues: (@MainActor @Sendable (String, [String: OptionValueModel]) -> Void)?
+    public var onSaveAppRules: (@MainActor @Sendable ([AppRule]) -> Void)?
+    public var onSaveWebsiteRules: (@MainActor @Sendable ([WebsiteRule]) -> Void)?
+    public var onRequestPackageFiles: (@MainActor @Sendable (String) async -> [LoadedPackageFile])?
+    public var onResetAccessibilityPermission: (@MainActor @Sendable () async -> (didReset: Bool, isTrusted: Bool))?
 
     public init(
         defaultsStore: DefaultsStore = .shared,
@@ -204,12 +257,14 @@ public final class SettingsViewModel: ObservableObject {
         accessibilityPermissionResetter: (@Sendable (String) async -> Bool)? = nil,
         accessibilitySettingsOpener: (@MainActor @Sendable () -> Void)? = nil,
         bundleIdentifier: String = AppInfo.bundleIdentifier,
-        iconRenderer: IconRenderer? = nil
+        iconRenderer: IconRenderer? = nil,
+        isRemoteMode: Bool = false
     ) {
         self.defaultsStore = defaultsStore
         self.userDefaults = userDefaults
         self.persistenceStore = persistenceStore
         self.iconRenderer = iconRenderer ?? IconRenderer(userDefaults: userDefaults)
+        self.isRemoteMode = isRemoteMode
         self.accessibilityTrustProvider = accessibilityTrustProvider
         self.adHocSignatureProvider = adHocSignatureProvider
         self.accessibilityPermissionResetter = accessibilityPermissionResetter ?? Self.defaultResetAccessibilityPermission
@@ -224,8 +279,8 @@ public final class SettingsViewModel: ObservableObject {
         self.appLanguage = defaultsStore.appLanguage
         self.showMenuBarIcon = defaultsStore.showMenuBarIcon
         self.launchAtLogin = defaultsStore.launchAtLogin
-        self.appearHotkey = Self.loadHotkey(from: userDefaults, key: Self.appearHotkeyDefaultsKey)
-        self.popupAgainHotkey = Self.loadHotkey(from: userDefaults, key: Self.popupAgainHotkeyDefaultsKey)
+        self.appearHotkey = HotkeyShortcut.load(from: userDefaults, key: HotkeyShortcut.appearDefaultsKey)
+        self.popupAgainHotkey = HotkeyShortcut.load(from: userDefaults, key: HotkeyShortcut.popupAgainDefaultsKey)
         self.popupPosition = defaultsStore.popupPosition
         self.popupTheme = defaultsStore.popupTheme
         self.popupSize = defaultsStore.popupSize
@@ -243,9 +298,103 @@ public final class SettingsViewModel: ObservableObject {
         self.appRules = initialAppRules
         self.websiteRules = initialWebsiteRules
 
-        self.isAdHocSigned = adHocSignatureProvider()
-        refreshAccessibilityStatus()
+        if !isRemoteMode {
+            self.isAdHocSigned = adHocSignatureProvider()
+            refreshAccessibilityStatus()
+        }
         refreshRunningApps()
+    }
+
+    // MARK: - Remote IPC Snapshot Application
+
+    public func applyHostSnapshot(_ snapshot: SettingsHostSnapshot) {
+        isApplyingRemoteSnapshot = true
+        defer { isApplyingRemoteSnapshot = false }
+
+        hostMetadata = snapshot.metadata
+        let general = snapshot.general
+        isEnabled = general.isEnabled
+        appLanguage = general.appLanguage
+        showMenuBarIcon = general.showMenuBarIcon
+        launchAtLogin = general.launchAtLogin
+        appearHotkey = general.appearHotkey
+        popupAgainHotkey = general.popupAgainHotkey
+        popupPosition = general.popupPosition
+        popupTheme = general.popupTheme
+        popupSize = general.popupSize
+        presentationMode = general.presentationMode
+        dragTriggerEnabled = general.dragTriggerEnabled
+        doubleClickTriggerEnabled = general.doubleClickTriggerEnabled
+        shiftClickTriggerEnabled = general.shiftClickTriggerEnabled
+        holdTriggerEnabled = general.holdTriggerEnabled
+        addressBarTriggerEnabled = general.addressBarTriggerEnabled
+        appRuleMode = general.appRuleMode
+        isAccessibilityTrusted = general.isAccessibilityTrusted
+        isAdHocSigned = general.isAdHocSigned
+
+        applyPersistenceSnapshotLocked(snapshot.persistence)
+    }
+
+    public func applyPersistenceSnapshot(_ snapshot: SettingsPersistenceSnapshot) {
+        isApplyingRemoteSnapshot = true
+        defer { isApplyingRemoteSnapshot = false }
+        applyPersistenceSnapshotLocked(snapshot)
+    }
+
+    private func applyPersistenceSnapshotLocked(_ snapshot: SettingsPersistenceSnapshot) {
+        let sortedItems = snapshot.layoutItems.sorted { $0.sortKey < $1.sortKey }
+        layoutItems = sortedItems
+        if let currentSelected = selectedItemID {
+            if LayoutTreeMutator.findItem(id: currentSelected, in: sortedItems) == nil {
+                selectedItemID = sortedItems.first?.id
+            }
+        } else {
+            selectedItemID = sortedItems.first?.id
+        }
+
+        let pkgMap = Dictionary(uniqueKeysWithValues: snapshot.packages.map { ($0.id, $0) })
+        packagesByExtensionID = pkgMap
+        optionValuesByExtensionID = snapshot.optionValuesByExtensionID
+        appRules = snapshot.appRules
+        websiteRules = snapshot.websiteRules
+
+        loadedFullFilesExtensionIDs.removeAll()
+        var convertedFiles: [String: [LoadedPackageFile]] = [:]
+        for (extID, dtos) in snapshot.iconFilesByExtensionID {
+            let baseURL = pkgMap[extID]?.packageURL
+                ?? AppInfo.extensionsDirectory.appendingPathComponent(extID, isDirectory: true)
+            convertedFiles[extID] = dtos.map { $0.toLoadedPackageFile(baseURL: baseURL) }
+        }
+        filesByExtensionID = convertedFiles
+    }
+
+    public func applyRemoteAccessibility(isTrusted: Bool, isAdHocSigned: Bool) {
+        isApplyingRemoteSnapshot = true
+        defer { isApplyingRemoteSnapshot = false }
+        if self.isAccessibilityTrusted != isTrusted {
+            self.isAccessibilityTrusted = isTrusted
+        }
+        if self.isAdHocSigned != isAdHocSigned {
+            self.isAdHocSigned = isAdHocSigned
+        }
+    }
+
+    public func applyRemoteEnabled(_ enabled: Bool) {
+        isApplyingRemoteSnapshot = true
+        defer { isApplyingRemoteSnapshot = false }
+        if self.isEnabled != enabled {
+            self.isEnabled = enabled
+        }
+    }
+
+    public func applyRemoteLanguage(_ language: AppLanguage) {
+        isApplyingRemoteSnapshot = true
+        defer { isApplyingRemoteSnapshot = false }
+        if self.appLanguage != language {
+            self.appLanguage = language
+        } else {
+            BobClipL10n.shared.setLanguage(language)
+        }
     }
 
     // MARK: - Pane Routing
@@ -262,6 +411,10 @@ public final class SettingsViewModel: ObservableObject {
     // MARK: - Accessibility & System Links
 
     public func refreshAccessibilityStatus() {
+        if isRemoteMode || onUpdateGeneral != nil {
+            onRefreshAccessibility?()
+            return
+        }
         let trusted = accessibilityTrustProvider()
         if isAccessibilityTrusted != trusted {
             isAccessibilityTrusted = trusted
@@ -295,6 +448,13 @@ public final class SettingsViewModel: ObservableObject {
         isResettingAccessibilityPermission = true
         accessibilityResetFailed = false
         defer { isResettingAccessibilityPermission = false }
+
+        if let onResetAccessibilityPermission {
+            let result = await onResetAccessibilityPermission()
+            isAccessibilityTrusted = result.isTrusted
+            accessibilityResetFailed = !result.didReset && !result.isTrusted
+            return result.didReset
+        }
 
         let trimmedID = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
         let didReset: Bool
@@ -511,52 +671,36 @@ public final class SettingsViewModel: ObservableObject {
 
     public func selectedItem() -> LayoutItemModel? {
         guard let selectedItemID else { return nil }
-        return findItem(id: selectedItemID, in: layoutItems)
+        return LayoutTreeMutator.findItem(id: selectedItemID, in: layoutItems)
     }
 
     public func toggleItemEnabled(id: UUID) {
-        mutateItem(id: id, in: &layoutItems) { item in
-            item.enabled.toggle()
-        }
+        LayoutTreeMutator.toggleItemEnabled(id: id, in: &layoutItems)
         persistLayoutItems()
     }
 
     @discardableResult
     public func moveItem(id: UUID, direction: Int) -> Bool {
-        guard direction != 0 else { return false }
-        let moved = moveItemRecursive(id: id, direction: direction, in: &layoutItems)
+        let moved = LayoutTreeMutator.moveItem(id: id, direction: direction, in: &layoutItems)
         if moved {
-            resequenceSortKeys(&layoutItems)
             persistLayoutItems()
         }
         return moved
     }
 
     public func moveRootItems(fromOffsets: IndexSet, toOffset: Int) {
-        var items = layoutItems
-        let moving = fromOffsets.sorted().map { items[$0] }
-        for idx in fromOffsets.sorted(by: >) {
-            items.remove(at: idx)
-        }
-        let adjustedTarget = max(0, min(items.count, toOffset - fromOffsets.filter { $0 < toOffset }.count))
-        items.insert(contentsOf: moving, at: adjustedTarget)
-        resequenceSortKeys(&items)
-        layoutItems = items
+        LayoutTreeMutator.moveRootItems(fromOffsets: fromOffsets, toOffset: toOffset, in: &layoutItems)
         persistLayoutItems()
     }
 
     @discardableResult
     public func createFolder(title: String = "New Folder", parentId: UUID? = nil) -> LayoutItemModel {
-        let folder = LayoutItemModel(
-            kind: .folder,
-            canonical: "folder.\(UUID().uuidString.prefix(8).lowercased())",
-            sortKey: nextSortKey(in: layoutItems),
-            enabled: true,
-            presentation: .automatic,
-            customTitle: title,
-            parentId: parentId
+        let folder = LayoutTreeMutator.createFolder(
+            title: title,
+            parentId: parentId,
+            afterItemId: selectedItemID,
+            in: &layoutItems
         )
-        insertItem(folder, parentId: parentId, afterItemId: selectedItemID)
         selectedItemID = folder.id
         persistLayoutItems()
         return folder
@@ -564,20 +708,11 @@ public final class SettingsViewModel: ObservableObject {
 
     @discardableResult
     public func insertDivider(kind: LayoutItemKind, afterItemId: UUID? = nil) -> LayoutItemModel {
-        let validKind: LayoutItemKind
-        switch kind {
-        case .separator, .sectionBreak, .pageBreak:
-            validKind = kind
-        default:
-            validKind = .separator
-        }
-        let item = LayoutItemModel(
-            kind: validKind,
-            canonical: validKind.rawValue,
-            sortKey: nextSortKey(in: layoutItems),
-            enabled: true
+        let item = LayoutTreeMutator.insertDivider(
+            kind: kind,
+            afterItemId: afterItemId ?? selectedItemID,
+            in: &layoutItems
         )
-        insertItem(item, parentId: nil, afterItemId: afterItemId ?? selectedItemID)
         selectedItemID = item.id
         persistLayoutItems()
         return item
@@ -585,38 +720,19 @@ public final class SettingsViewModel: ObservableObject {
 
     @discardableResult
     public func duplicateItem(id: UUID) -> LayoutItemModel? {
-        guard let existing = findItem(id: id, in: layoutItems) else { return nil }
-        let duplicate = LayoutItemModel(
-            id: UUID(),
-            kind: existing.kind,
-            canonical: existing.canonical,
-            sortKey: existing.sortKey + 1,
-            enabled: existing.enabled,
-            presentation: existing.presentation,
-            customTitle: existing.customTitle.map { "\($0) Copy" },
-            customIcon: existing.customIcon,
-            optionDigest: existing.optionDigest,
-            options: existing.options,
-            trashedAt: nil,
-            children: existing.children.map { child in
-                var copy = child
-                copy.id = UUID()
-                return copy
-            },
-            parentId: existing.parentId
-        )
-        insertItem(duplicate, parentId: existing.parentId, afterItemId: existing.id)
+        guard let duplicate = LayoutTreeMutator.duplicateItem(id: id, in: &layoutItems) else {
+            return nil
+        }
         selectedItemID = duplicate.id
         persistLayoutItems()
         return duplicate
     }
 
     public func deleteItem(id: UUID) {
-        removeItem(id: id, from: &layoutItems)
+        LayoutTreeMutator.deleteItem(id: id, from: &layoutItems)
         if selectedItemID == id {
             selectedItemID = layoutItems.first?.id
         }
-        resequenceSortKeys(&layoutItems)
         persistLayoutItems()
     }
 
@@ -628,78 +744,41 @@ public final class SettingsViewModel: ObservableObject {
         kind: LayoutItemKind? = nil,
         customIcon: IconSpecifier? = nil
     ) {
-        mutateItem(id: id, in: &layoutItems) { item in
-            if let title {
-                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                item.customTitle = trimmed.isEmpty ? nil : trimmed
-            }
-            if let presentation {
-                item.presentation = presentation
-            }
-            if let kind, (kind == .separator || kind == .sectionBreak || kind == .pageBreak) {
-                item.kind = kind
-                item.canonical = kind.rawValue
-            }
-            if let colorHex {
-                if let normalized = IconSpecifierParser.normalizeHexColor(colorHex) {
-                    item.options["colorHex"] = .string(normalized)
-                } else {
-                    item.options.removeValue(forKey: "colorHex")
-                }
-            }
-            if let customIcon {
-                item.customIcon = customIcon
-            }
-        }
+        LayoutTreeMutator.updateItem(
+            id: id,
+            title: title,
+            presentation: presentation,
+            normalizedColorHex: colorHex,
+            updateColorHex: colorHex != nil,
+            kind: kind,
+            customIcon: customIcon,
+            in: &layoutItems
+        )
         persistLayoutItems()
     }
 
     public func setItemColorHex(id: UUID, colorHex: String?) {
-        mutateItem(id: id, in: &layoutItems) { item in
-            if let colorHex, let normalized = IconSpecifierParser.normalizeHexColor(colorHex) {
-                item.options["colorHex"] = .string(normalized)
-            } else {
-                item.options.removeValue(forKey: "colorHex")
-            }
-        }
+        LayoutTreeMutator.setItemColorHex(id: id, colorHex: colorHex, in: &layoutItems)
         persistLayoutItems()
     }
 
     public func setItemCustomTitle(id: UUID, title: String?) {
-        mutateItem(id: id, in: &layoutItems) { item in
-            let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            item.customTitle = (trimmed?.isEmpty == false) ? trimmed : nil
-        }
+        LayoutTreeMutator.setItemCustomTitle(id: id, title: title, in: &layoutItems)
         persistLayoutItems()
     }
 
     public func clearItemCustomIcon(id: UUID) {
-        mutateItem(id: id, in: &layoutItems) { item in
-            item.customIcon = nil
-        }
+        LayoutTreeMutator.clearItemCustomIcon(id: id, in: &layoutItems)
         persistLayoutItems()
     }
 
     @discardableResult
     public func moveItemIntoFolder(itemId: UUID, folderId: UUID?) -> Bool {
-        guard itemId != folderId else { return false }
-        guard var extracted = extractItem(id: itemId, from: &layoutItems) else { return false }
-        extracted.parentId = folderId
-
-        if let folderId {
-            let inserted = mutateItem(id: folderId, in: &layoutItems) { folder in
-                folder.children.append(extracted)
-                resequenceSortKeys(&folder.children)
-            }
-            if !inserted {
-                layoutItems.append(extracted)
-            }
-        } else {
-            layoutItems.append(extracted)
+        let moved = LayoutTreeMutator.moveItemIntoFolder(itemId: itemId, folderId: folderId, in: &layoutItems)
+        if moved {
+            persistLayoutItems()
         }
-        resequenceSortKeys(&layoutItems)
-        persistLayoutItems()
-        return true
+        return moved
     }
 
     // MARK: - Extension Options
@@ -720,6 +799,11 @@ public final class SettingsViewModel: ObservableObject {
         var map = optionValuesByExtensionID[extensionId] ?? [:]
         map[optionId] = value
         optionValuesByExtensionID[extensionId] = map
+
+        if let onSaveOptionValues {
+            onSaveOptionValues(extensionId, map)
+            return
+        }
 
         if let persistenceStore {
             let snapshot = map
@@ -849,11 +933,44 @@ public final class SettingsViewModel: ObservableObject {
 
     public func triggerViewSource(for item: LayoutItemModel) {
         guard let pkg = packageForItem(item) else { return }
-        let files = filesByExtensionID[pkg.id] ?? []
+        let existingFiles = filesByExtensionID[pkg.id] ?? []
+        let needsFetch = onRequestPackageFiles != nil
+            && !loadedFullFilesExtensionIDs.contains(pkg.id)
+            && (existingFiles.isEmpty || Self.isOnlyIconFiles(existingFiles))
+
+        if needsFetch, let onRequestPackageFiles {
+            Task { @MainActor [weak self] in
+                let fetched = await onRequestPackageFiles(pkg.id)
+                guard let self else { return }
+                let resolvedFiles = fetched.isEmpty ? existingFiles : fetched
+                self.filesByExtensionID[pkg.id] = resolvedFiles
+                self.loadedFullFilesExtensionIDs.insert(pkg.id)
+                if let onViewSource = self.onViewSource {
+                    onViewSource(pkg, resolvedFiles)
+                } else {
+                    SourceViewerWindowController.shared.showSource(for: pkg, files: resolvedFiles)
+                }
+            }
+            return
+        }
+
         if let onViewSource {
-            onViewSource(pkg, files)
+            onViewSource(pkg, existingFiles)
         } else {
-            SourceViewerWindowController.shared.showSource(for: pkg, files: files)
+            SourceViewerWindowController.shared.showSource(for: pkg, files: existingFiles)
+        }
+    }
+
+    private static let iconFileExtensions: Set<String> = [
+        "png", "svg", "icns", "pdf", "jpg", "jpeg", "tiff", "tif", "webp", "gif", "ico"
+    ]
+
+    private static func isOnlyIconFiles(_ files: [LoadedPackageFile]) -> Bool {
+        let nonDirectories = files.filter { !$0.isDirectory }
+        guard !nonDirectories.isEmpty else { return true }
+        return nonDirectories.allSatisfy { file in
+            let ext = (file.relativePath as NSString).pathExtension.lowercased()
+            return iconFileExtensions.contains(ext)
         }
     }
 
@@ -1001,9 +1118,13 @@ public final class SettingsViewModel: ObservableObject {
         showSnippetInstallSheet = false
     }
 
-    // MARK: - Tree & Persistence Helpers
+    // MARK: - Persistence Helpers
 
     private func persistLayoutItems() {
+        if let onSaveLayoutItems {
+            onSaveLayoutItems(layoutItems)
+            return
+        }
         guard let persistenceStore else { return }
         let snapshot = layoutItems
         Task {
@@ -1012,6 +1133,10 @@ public final class SettingsViewModel: ObservableObject {
     }
 
     private func persistAppRules() {
+        if let onSaveAppRules {
+            onSaveAppRules(appRules)
+            return
+        }
         guard let persistenceStore else { return }
         let snapshot = appRules
         Task {
@@ -1020,121 +1145,14 @@ public final class SettingsViewModel: ObservableObject {
     }
 
     private func persistWebsiteRules() {
+        if let onSaveWebsiteRules {
+            onSaveWebsiteRules(websiteRules)
+            return
+        }
         guard let persistenceStore else { return }
         let snapshot = websiteRules
         Task {
             try? await persistenceStore.saveWebsiteRules(snapshot)
         }
-    }
-
-    private func findItem(id: UUID, in items: [LayoutItemModel]) -> LayoutItemModel? {
-        for item in items {
-            if item.id == id { return item }
-            if let nested = findItem(id: id, in: item.children) { return nested }
-        }
-        return nil
-    }
-
-    @discardableResult
-    private func mutateItem(id: UUID, in items: inout [LayoutItemModel], _ mutate: (inout LayoutItemModel) -> Void) -> Bool {
-        for idx in items.indices {
-            if items[idx].id == id {
-                mutate(&items[idx])
-                return true
-            }
-            if mutateItem(id: id, in: &items[idx].children, mutate) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func insertItem(_ item: LayoutItemModel, parentId: UUID?, afterItemId: UUID?) {
-        if let parentId {
-            _ = mutateItem(id: parentId, in: &layoutItems) { folder in
-                if let afterItemId, let idx = folder.children.firstIndex(where: { $0.id == afterItemId }) {
-                    folder.children.insert(item, at: idx + 1)
-                } else {
-                    folder.children.append(item)
-                }
-                resequenceSortKeys(&folder.children)
-            }
-            return
-        }
-
-        if let afterItemId, let idx = layoutItems.firstIndex(where: { $0.id == afterItemId }) {
-            layoutItems.insert(item, at: idx + 1)
-        } else {
-            layoutItems.append(item)
-        }
-        resequenceSortKeys(&layoutItems)
-    }
-
-    @discardableResult
-    private func removeItem(id: UUID, from items: inout [LayoutItemModel]) -> Bool {
-        if let idx = items.firstIndex(where: { $0.id == id }) {
-            items.remove(at: idx)
-            return true
-        }
-        for idx in items.indices {
-            if removeItem(id: id, from: &items[idx].children) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func extractItem(id: UUID, from items: inout [LayoutItemModel]) -> LayoutItemModel? {
-        if let idx = items.firstIndex(where: { $0.id == id }) {
-            return items.remove(at: idx)
-        }
-        for idx in items.indices {
-            if let found = extractItem(id: id, from: &items[idx].children) {
-                return found
-            }
-        }
-        return nil
-    }
-
-    private func moveItemRecursive(id: UUID, direction: Int, in items: inout [LayoutItemModel]) -> Bool {
-        if let idx = items.firstIndex(where: { $0.id == id }) {
-            let target = idx + (direction < 0 ? -1 : 1)
-            guard items.indices.contains(target) else { return false }
-            items.swapAt(idx, target)
-            return true
-        }
-        for idx in items.indices {
-            if moveItemRecursive(id: id, direction: direction, in: &items[idx].children) {
-                resequenceSortKeys(&items[idx].children)
-                return true
-            }
-        }
-        return false
-    }
-
-    private func resequenceSortKeys(_ items: inout [LayoutItemModel]) {
-        for idx in items.indices {
-            items[idx].sortKey = Decimal((idx + 1) * 10)
-            if !items[idx].children.isEmpty {
-                resequenceSortKeys(&items[idx].children)
-            }
-        }
-    }
-
-    private func nextSortKey(in items: [LayoutItemModel]) -> Decimal {
-        (items.map(\.sortKey).max() ?? 0) + 10
-    }
-
-    private func saveHotkey(_ hotkey: HotkeyShortcut?, key: String) {
-        if let hotkey, let data = try? JSONEncoder().encode(hotkey) {
-            userDefaults.set(data, forKey: key)
-        } else {
-            userDefaults.removeObject(forKey: key)
-        }
-    }
-
-    private static func loadHotkey(from defaults: UserDefaults, key: String) -> HotkeyShortcut? {
-        guard let data = defaults.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(HotkeyShortcut.self, from: data)
     }
 }

@@ -51,16 +51,25 @@ fi
 
 app_path="$derived_data/Build/Products/Release/BobClip.app"
 info_plist="$app_path/Contents/Info.plist"
+settings_app_path="$app_path/Contents/Helpers/BobClipSettings.app"
+settings_info_plist="$settings_app_path/Contents/Info.plist"
 
 if [ ! -d "$app_path" ] || [ ! -f "$info_plist" ]; then
     printf 'Expected app bundle not found at %s\n' "$app_path" >&2
     exit 1
 fi
 
-/usr/libexec/PlistBuddy -c "Set :BobClipGitCommit ${commit}" "$info_plist" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :BobClipGitCommit string ${commit}" "$info_plist"
-/usr/libexec/PlistBuddy -c "Set :BobClipBuildTimestamp ${build_timestamp}" "$info_plist" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :BobClipBuildTimestamp string ${build_timestamp}" "$info_plist"
+if [ ! -d "$settings_app_path" ] || [ ! -f "$settings_info_plist" ]; then
+    printf 'Expected settings helper bundle not found at %s\n' "$settings_app_path" >&2
+    exit 1
+fi
+
+for plist_file in "$info_plist" "$settings_info_plist"; do
+    /usr/libexec/PlistBuddy -c "Set :BobClipGitCommit ${commit}" "$plist_file" 2>/dev/null \
+        || /usr/libexec/PlistBuddy -c "Add :BobClipGitCommit string ${commit}" "$plist_file"
+    /usr/libexec/PlistBuddy -c "Set :BobClipBuildTimestamp ${build_timestamp}" "$plist_file" 2>/dev/null \
+        || /usr/libexec/PlistBuddy -c "Add :BobClipBuildTimestamp string ${build_timestamp}" "$plist_file"
+done
 
 xattr -cr "$app_path"
 
@@ -72,6 +81,9 @@ codesign --force --sign - \
 codesign --force --sign - \
     --identifier com.bobclip.app.event-monitor \
     "$app_path/Contents/MacOS/Helper/BobClipEventMonitor"
+
+codesign --force --sign - \
+    "$settings_app_path"
 
 codesign --force --sign - \
     --entitlements "$root/Resources/BobClip.entitlements" \

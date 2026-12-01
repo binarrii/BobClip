@@ -4,13 +4,22 @@ import Foundation
 public enum AppInfo: Sendable {
     public static let appName = "BobClip"
     public static let defaultBundleIdentifier = "com.bobclip.app"
+    public static let settingsAppBundleIdentifier = "com.bobclip.app.settings"
     public static let scriptRunnerServiceName = "com.bobclip.app.script-runner"
     public static let eventMonitorExecutableName = "BobClipEventMonitor"
+    public static let settingsExecutableName = "BobClipSettings"
     public static let urlSchemes = ["bobclip", "popclip"]
     public static let websiteURLString = "https://bobclip.skyviiew.com/"
     public static let websiteURL = URL(string: websiteURLString)!
     public static let githubURLString = "https://github.com/binarrii/BobClip"
     public static let githubURL = URL(string: githubURLString)!
+
+    public static var sharedUserDefaults: UserDefaults {
+        if Bundle.main.bundleIdentifier == defaultBundleIdentifier {
+            return .standard
+        }
+        return UserDefaults(suiteName: defaultBundleIdentifier) ?? .standard
+    }
 
     public static var bundleIdentifier: String {
         Bundle.main.bundleIdentifier ?? defaultBundleIdentifier
