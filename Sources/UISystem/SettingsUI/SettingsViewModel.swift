@@ -35,7 +35,7 @@ public final class SettingsViewModel: ObservableObject {
         }
     }
 
-    public static let automaticallyInstallUpdatesDefaultsKey = "BobClipAutomaticallyInstallUpdates"
+    public static let automaticallyInstallUpdatesDefaultsKey = DefaultsKey.automaticallyInstallUpdates.rawValue
 
     private let defaultsStore: DefaultsStore
     private let userDefaults: UserDefaults
@@ -251,11 +251,11 @@ public final class SettingsViewModel: ObservableObject {
             guard !isApplyingRemoteSnapshot else { return }
             if let onSetAutomaticallyInstallUpdates {
                 onSetAutomaticallyInstallUpdates(automaticallyInstallUpdates)
-            } else {
-                userDefaults.set(
-                    automaticallyInstallUpdates,
-                    forKey: Self.automaticallyInstallUpdatesDefaultsKey
-                )
+            }
+            if let onUpdateGeneral {
+                onUpdateGeneral(SettingsGeneralPatch(automaticallyInstallUpdates: automaticallyInstallUpdates))
+            } else if onSetAutomaticallyInstallUpdates == nil {
+                defaultsStore.automaticallyInstallUpdates = automaticallyInstallUpdates
             }
         }
     }
@@ -329,9 +329,7 @@ public final class SettingsViewModel: ObservableObject {
         self.holdTriggerEnabled = defaultsStore.holdTriggerEnabled
         self.addressBarTriggerEnabled = defaultsStore.addressBarTriggerEnabled
         self.appRuleMode = defaultsStore.appRuleMode
-        self.automaticallyInstallUpdates = userDefaults.bool(
-            forKey: Self.automaticallyInstallUpdatesDefaultsKey
-        )
+        self.automaticallyInstallUpdates = defaultsStore.automaticallyInstallUpdates
 
         self.layoutItems = initialLayoutItems.sorted { $0.sortKey < $1.sortKey }
         self.selectedItemID = self.layoutItems.first?.id
@@ -372,8 +370,10 @@ public final class SettingsViewModel: ObservableObject {
         appRuleMode = general.appRuleMode
         isAccessibilityTrusted = general.isAccessibilityTrusted
         isAdHocSigned = general.isAdHocSigned
+        automaticallyInstallUpdates = general.automaticallyInstallUpdates
 
         applyPersistenceSnapshotLocked(snapshot.persistence)
+        apply(updateStatus: snapshot.updateStatus)
     }
 
     public func applyPersistenceSnapshot(_ snapshot: SettingsPersistenceSnapshot) {
@@ -443,6 +443,65 @@ public final class SettingsViewModel: ObservableObject {
         defer { isApplyingRemoteSnapshot = false }
         if self.automaticallyInstallUpdates != value {
             self.automaticallyInstallUpdates = value
+        }
+    }
+
+    public func apply(updateStatus: UpdateStatusSnapshot) {
+        switch updateStatus {
+        case .idle:
+            isCheckingForUpdates = false
+            availableUpdateVersion = nil
+            didConfirmUpToDate = false
+
+        case .checking:
+            isCheckingForUpdates = true
+            didConfirmUpToDate = false
+
+        case .upToDate:
+            isCheckingForUpdates = false
+            availableUpdateVersion = nil
+            didConfirmUpToDate = true
+
+        case .available(let release, _):
+            isCheckingForUpdates = false
+            availableUpdateVersion = release.version
+            didConfirmUpToDate = false
+
+        case .inProgress(let release, _):
+            isCheckingForUpdates = false
+            availableUpdateVersion = release.version
+            didConfirmUpToDate = false
+
+        case .failed(_, let release):
+            isCheckingForUpdates = false
+            availableUpdateVersion = release?.version
+            didConfirmUpToDate = false
+        }
+    }
+
+    public func apply(checkOutcome: CheckForUpdatesOutcome, userInitiated: Bool) {
+        isCheckingForUpdates = false
+        switch checkOutcome {
+        case .updateAvailable(let release):
+            availableUpdateVersion = release.version
+            didConfirmUpToDate = false
+            aboutUpdateAlert = nil
+
+        case .upToDate(let currentVersion):
+            availableUpdateVersion = nil
+            didConfirmUpToDate = true
+            if userInitiated {
+                aboutUpdateAlert = .upToDate(version: currentVersion)
+            }
+
+        case .failed(let message):
+            didConfirmUpToDate = false
+            if userInitiated {
+                aboutUpdateAlert = .failed(
+                    message: message,
+                    releaseURL: AppInfo.githubReleasesURL
+                )
+            }
         }
     }
 

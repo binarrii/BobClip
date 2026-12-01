@@ -54,6 +54,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     public let loginItemController: LoginItemController
     public let hotKeyController: HotKeyController
     public let packageLoader: ExtensionPackageLoader
+    public let updateController: UpdateController
     public let logger: DebugConsoleLogger
 
     private let httpTransport: HTTPTransport
@@ -69,6 +70,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
     private let startLocalHTTPServerOnLaunch: Bool
     private let startEventMonitorOnLaunch: Bool
     private let checkAccessibilityOnLaunch: Bool
+    private let startUpdateChecksOnLaunch: Bool
     private let accessibilitySettingsOpener: @MainActor @Sendable () -> Void
 
     // MARK: - Runtime State
@@ -131,6 +133,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         loginItemController: LoginItemController? = nil,
         hotKeyController: HotKeyController? = nil,
         packageLoader: ExtensionPackageLoader = ExtensionPackageLoader(),
+        updateController: UpdateController? = nil,
         extensionsDirectory: URL = AppInfo.extensionsDirectory,
         bundledExtensionsDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("Extensions", isDirectory: true),
         logger: DebugConsoleLogger = .shared,
@@ -146,6 +149,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         startLocalHTTPServerOnLaunch: Bool = true,
         startEventMonitorOnLaunch: Bool = true,
         checkAccessibilityOnLaunch: Bool = true,
+        startUpdateChecksOnLaunch: Bool = true,
         accessibilitySettingsOpener: (@MainActor @Sendable () -> Void)? = nil
     ) throws {
         let weakSelfBox = UncheckedBox<AppCoordinator>()
@@ -210,6 +214,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         self.loginItemController = loginItemController ?? LoginItemController(defaultsStore: defaultsStore, logger: logger)
         self.hotKeyController = hotKeyController ?? HotKeyController(logger: logger)
         self.packageLoader = packageLoader
+        self.updateController = updateController ?? UpdateController(defaultsStore: defaultsStore, logger: logger)
         self.extensionsDirectory = extensionsDirectory
         self.bundledExtensionsDirectory = bundledExtensionsDirectory
         self.logger = logger
@@ -218,6 +223,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         self.isAdHocSigned = adHocSignatureProvider()
         self.startLocalHTTPServerOnLaunch = startLocalHTTPServerOnLaunch
         self.startEventMonitorOnLaunch = startEventMonitorOnLaunch
+        self.startUpdateChecksOnLaunch = startUpdateChecksOnLaunch
 
         self.policyPipeline = policyPipeline ?? PolicyPipeline(
             configurationProvider: {
@@ -338,6 +344,10 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         if checkAccessibilityOnLaunch {
             handleLaunchAccessibilityPermissionCheck()
         }
+
+        if startUpdateChecksOnLaunch {
+            updateController.startAutomaticChecksIfNeeded()
+        }
     }
 
     private func installMemoryPressureHandler() {
@@ -394,6 +404,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         activeExecutionToken?.cancel()
         activeExecutionToken = nil
         hotKeyController.unregisterAll()
+        updateController.stopAutomaticChecks()
         httpServer.stop()
         settingsPresenter.stop()
         popupController.dismiss()
@@ -437,6 +448,10 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
 
     public func showDebugConsole() {
         settingsPresenter.showDebugConsole()
+    }
+
+    public func showSoftwareUpdate() {
+        settingsPresenter.showSoftwareUpdate()
     }
 
     public func triggerAppear(overrideText: String? = nil) async {
@@ -562,13 +577,16 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             addressBarTriggerEnabled: defaultsStore.addressBarTriggerEnabled,
             appRuleMode: defaultsStore.appRuleMode,
             isAccessibilityTrusted: isAccessibilityTrusted,
-            isAdHocSigned: isAdHocSigned
+            isAdHocSigned: isAdHocSigned,
+            automaticallyInstallUpdates: defaultsStore.automaticallyInstallUpdates,
+            checkForUpdatesAutomatically: defaultsStore.checkForUpdatesAutomatically
         )
         let persistence = await buildPersistenceSnapshot()
         return SettingsHostSnapshot(
             metadata: HostAppMetadata.current(isAdHocSigned: isAdHocSigned),
             general: general,
-            persistence: persistence
+            persistence: persistence,
+            updateStatus: updateController.currentStatus
         )
     }
 
@@ -1327,6 +1345,25 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             createdTask = nextTask
             self.settingsMessageQueueTail = nextTask
         }
+
+        updateController.onStatusChanged = { [weak self] status in
+            self?.settingsPresenter.notifyUpdateStatusChanged(status)
+        }
+        updateController.onPresentSoftwareUpdate = { [weak self] in
+            self?.settingsPresenter.showSoftwareUpdate()
+        }
+        updateController.onCheckCompleted = { [weak self] userInitiated, outcome in
+            self?.settingsPresenter.notifyCheckForUpdatesCompleted(userInitiated: userInitiated, outcome: outcome)
+        }
+        updateController.canAutoRelaunchNow = { [weak self] in
+            guard let self else { return false }
+            return !self.popupController.isVisible && self.activeExecutionToken == nil
+        }
+        if updateController.requestApplicationTermination == nil {
+            updateController.requestApplicationTermination = {
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     private func handleSettingsClientMessage(_ message: SettingsUIToHostMessage, from clientID: UUID) async {
@@ -1466,6 +1503,16 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             } catch {
                 logger.log(level: .error, category: "Persistence", message: "Failed to update item icon: \(error.localizedDescription)")
             }
+
+        case .checkForUpdates(let userInitiated, let requestID):
+            Task { @MainActor [weak self] in
+                _ = await self?.updateController.checkForUpdates(userInitiated: userInitiated)
+            }
+            settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
+
+        case .performUpdateAction(let action, let requestID):
+            updateController.performUserAction(action)
+            settingsPresenter.send(.ack(requestID: requestID, errorMessage: nil), to: clientID)
         }
     }
 
@@ -1508,6 +1555,19 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         }
         if let appRuleMode = patch.appRuleMode {
             defaultsStore.appRuleMode = appRuleMode
+        }
+        if let automaticallyInstallUpdates = patch.automaticallyInstallUpdates {
+            defaultsStore.automaticallyInstallUpdates = automaticallyInstallUpdates
+        }
+        if let checkForUpdatesAutomatically = patch.checkForUpdatesAutomatically {
+            defaultsStore.checkForUpdatesAutomatically = checkForUpdatesAutomatically
+            if startUpdateChecksOnLaunch && isStarted {
+                if checkForUpdatesAutomatically {
+                    updateController.startAutomaticChecksIfNeeded()
+                } else {
+                    updateController.stopAutomaticChecks()
+                }
+            }
         }
 
         var triggersChanged = false

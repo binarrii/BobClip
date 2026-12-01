@@ -67,6 +67,54 @@ public final class SoftwareUpdateViewModel: ObservableObject {
         }
     }
 
+    /// Applies a host `UpdateStatusSnapshot` to the Software Update window view model.
+    public func apply(status: UpdateStatusSnapshot, currentVersion: String = AppInfo.version) {
+        self.currentVersion = currentVersion
+
+        switch status {
+        case .available(let release, let isDownloaded):
+            applyRelease(release)
+            self.isDownloaded = isDownloaded
+            self.phase = .available
+
+        case .inProgress(let release, let progress):
+            applyRelease(release)
+            switch progress.phase {
+            case .downloading:
+                self.isDownloaded = false
+                self.phase = .downloading(
+                    downloadedBytes: progress.downloadedBytes,
+                    totalBytes: progress.totalBytes
+                )
+            case .verifying:
+                self.isDownloaded = true
+                self.phase = .verifying
+            case .installing:
+                self.isDownloaded = true
+                self.phase = .installing
+            }
+
+        case .failed(let message, let release):
+            if let release {
+                applyRelease(release)
+            } else if releasePageURL == nil {
+                releasePageURL = AppInfo.githubReleasesURL
+            }
+            self.phase = .failed(message)
+
+        case .idle, .checking, .upToDate:
+            self.isDownloaded = false
+            self.phase = .available
+        }
+    }
+
+    private func applyRelease(_ release: UpdateReleaseInfo) {
+        targetVersion = release.version
+        releaseTitle = release.title
+        releaseNotes = release.releaseNotes
+        releasePageURL = release.htmlURL
+    }
+
     public var isDownloading: Bool {
         if case .downloading = phase {
             return true

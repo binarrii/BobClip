@@ -141,7 +141,8 @@ public enum AppShellBootstrap {
                 keychainService: ExtensionKeychainService(store: InMemoryKeychainStore()),
                 startLocalHTTPServerOnLaunch: false,
                 startEventMonitorOnLaunch: false,
-                checkAccessibilityOnLaunch: false
+                checkAccessibilityOnLaunch: false,
+                startUpdateChecksOnLaunch: false
             )
             let builtInCount = BuiltInExtensionsCatalog.allPackages.count
             let sampleSnippet = "// #bobclip\n// name: Smoke\nreturn bobclip.input.text.toUpperCase();"

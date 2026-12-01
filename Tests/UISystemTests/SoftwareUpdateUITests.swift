@@ -281,4 +281,87 @@ final class SoftwareUpdateUITests: XCTestCase {
         let fittedUpToDate = hostUpToDate.sizeThatFits(in: CGSize(width: 580, height: 500))
         XCTAssertLessThanOrEqual(fittedUpToDate.height, 500)
     }
+
+    func testApplyHostUpdateStatusAndCheckOutcomesToViewModels() {
+        let suite = "SoftwareUpdateUITests-apply-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let release = UpdateReleaseInfo(
+            version: "1.3.0",
+            tagName: "v1.3.0",
+            title: "BobClip 1.3.0",
+            releaseNotes: "# Highlights\n- Faster updates",
+            htmlURL: URL(string: "https://github.com/binarrii/BobClip/releases/tag/v1.3.0")!,
+            dmgDownloadURL: URL(string: "https://github.com/binarrii/BobClip/releases/download/v1.3.0/BobClip-1.3.0-universal.dmg")!,
+            dmgAssetName: "BobClip-1.3.0-universal.dmg",
+            dmgByteCount: 4096
+        )
+
+        let updateVM = SoftwareUpdateViewModel()
+        updateVM.apply(status: .available(release: release, isDownloaded: true), currentVersion: "1.1.0")
+        XCTAssertEqual(updateVM.currentVersion, "1.1.0")
+        XCTAssertEqual(updateVM.targetVersion, "1.3.0")
+        XCTAssertEqual(updateVM.releaseTitle, "BobClip 1.3.0")
+        XCTAssertEqual(updateVM.releaseNotes, "# Highlights\n- Faster updates")
+        XCTAssertEqual(updateVM.releasePageURL, release.htmlURL)
+        XCTAssertTrue(updateVM.isDownloaded)
+        XCTAssertEqual(updateVM.phase, .available)
+
+        updateVM.apply(
+            status: .inProgress(
+                release: release,
+                progress: UpdateProgressInfo(phase: .downloading, downloadedBytes: 1024, totalBytes: 4096)
+            ),
+            currentVersion: "1.1.0"
+        )
+        XCTAssertEqual(updateVM.phase, .downloading(downloadedBytes: 1024, totalBytes: 4096))
+        XCTAssertFalse(updateVM.isDownloaded)
+
+        updateVM.apply(
+            status: .inProgress(
+                release: release,
+                progress: UpdateProgressInfo(phase: .verifying, downloadedBytes: 4096, totalBytes: 4096)
+            ),
+            currentVersion: "1.1.0"
+        )
+        XCTAssertEqual(updateVM.phase, .verifying)
+
+        updateVM.apply(
+            status: .inProgress(
+                release: release,
+                progress: UpdateProgressInfo(phase: .installing, downloadedBytes: 4096, totalBytes: 4096)
+            ),
+            currentVersion: "1.1.0"
+        )
+        XCTAssertEqual(updateVM.phase, .installing)
+
+        updateVM.apply(status: .failed(message: "Checksum mismatch", release: release), currentVersion: "1.1.0")
+        XCTAssertEqual(updateVM.phase, .failed("Checksum mismatch"))
+
+        let settingsVM = SettingsViewModel(
+            defaultsStore: DefaultsStore(defaults: defaults),
+            userDefaults: defaults,
+            accessibilityTrustProvider: { true },
+            adHocSignatureProvider: { false }
+        )
+        settingsVM.apply(updateStatus: .checking(userInitiated: true))
+        XCTAssertTrue(settingsVM.isCheckingForUpdates)
+        settingsVM.apply(updateStatus: .available(release: release, isDownloaded: false))
+        XCTAssertFalse(settingsVM.isCheckingForUpdates)
+        XCTAssertEqual(settingsVM.availableUpdateVersion, "1.3.0")
+
+        settingsVM.apply(checkOutcome: .upToDate(currentVersion: "1.1.0"), userInitiated: false)
+        XCTAssertNil(settingsVM.aboutUpdateAlert)
+        XCTAssertTrue(settingsVM.didConfirmUpToDate)
+
+        settingsVM.apply(checkOutcome: .upToDate(currentVersion: "1.1.0"), userInitiated: true)
+        XCTAssertEqual(settingsVM.aboutUpdateAlert, .upToDate(version: "1.1.0"))
+
+        settingsVM.apply(checkOutcome: .failed(message: "Offline"), userInitiated: true)
+        XCTAssertEqual(
+            settingsVM.aboutUpdateAlert,
+            .failed(message: "Offline", releaseURL: AppInfo.githubReleasesURL)
+        )
+    }
 }

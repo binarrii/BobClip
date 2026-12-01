@@ -85,12 +85,14 @@ final class BobClipEndToEndTests: XCTestCase {
         pasteboardBackend: InMemoryPasteboardBackend? = nil,
         persistenceStore: CoreDataPersistenceStore? = nil,
         settingsPresenter: (any SettingsUIPresenting)? = nil,
+        updateController: UpdateController? = nil,
         bundledExtensionsDirectory: URL? = nil,
         recordedURLs: LockList<URL>? = nil,
         recordedCombos: LockList<KeyComboSpec>? = nil,
         appLanguage: AppLanguage = .english,
         accessibilityTrustProvider: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() },
         checkAccessibilityOnLaunch: Bool = false,
+        startUpdateChecksOnLaunch: Bool = false,
         accessibilitySettingsOpener: (@MainActor @Sendable () -> Void)? = nil
     ) throws -> (
         coordinator: AppCoordinator,
@@ -132,6 +134,7 @@ final class BobClipEndToEndTests: XCTestCase {
             iconRenderer: IconRenderer(userDefaults: userDefaults, allowHttpIcons: false),
             statusHUDController: StatusHUDController(),
             settingsPresenter: settingsPresenter ?? RecordingSettingsPresenter(),
+            updateController: updateController,
             extensionsDirectory: tempExtDir,
             bundledExtensionsDirectory: bundledExtensionsDirectory,
             urlOpener: { url, _, _ in
@@ -144,6 +147,7 @@ final class BobClipEndToEndTests: XCTestCase {
             startLocalHTTPServerOnLaunch: startHTTPServer,
             startEventMonitorOnLaunch: false,
             checkAccessibilityOnLaunch: checkAccessibilityOnLaunch,
+            startUpdateChecksOnLaunch: startUpdateChecksOnLaunch,
             accessibilitySettingsOpener: accessibilitySettingsOpener
         )
         return (coordinator, resolvedPasteboardBackend, keychainStore, userDefaults)
@@ -2896,6 +2900,322 @@ final class BobClipEndToEndTests: XCTestCase {
 
         return candidates.first { fm.isExecutableFile(atPath: $0.path) }
     }
+
+    // MARK: - Software Updater End-to-End Tests
+
+    private func makeTestUpdateRelease(version: String = "2.0.0") -> UpdateReleaseInfo {
+        UpdateReleaseInfo(
+            version: version,
+            tagName: "v\(version)",
+            title: "BobClip \(version)",
+            releaseNotes: "## Release \(version)\n- Integrated software updater",
+            htmlURL: URL(string: "https://github.com/binarrii/BobClip/releases/tag/v\(version)")!,
+            dmgDownloadURL: URL(string: "https://github.com/binarrii/BobClip/releases/download/v\(version)/BobClip-\(version)-universal.dmg")!,
+            dmgAssetName: "BobClip-\(version)-universal.dmg",
+            dmgByteCount: 10_485_760,
+            checksumsDownloadURL: URL(string: "https://github.com/binarrii/BobClip/releases/download/v\(version)/SHA256SUMS.txt")!
+        )
+    }
+
+    func testUpdaterDefaultSettingsDisableAutoInstallAndEnableBackgroundChecks() async throws {
+        let suite = "com.bobclip.integration.updater.defaults.\(UUID().uuidString)"
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(suiteName: suite)
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertFalse(coordinator.defaultsStore.automaticallyInstallUpdates)
+        XCTAssertTrue(coordinator.defaultsStore.checkForUpdatesAutomatically)
+
+        let snapshot = await coordinator.buildHostSnapshot()
+        XCTAssertFalse(snapshot.general.automaticallyInstallUpdates)
+        XCTAssertTrue(snapshot.general.checkForUpdatesAutomatically)
+        XCTAssertEqual(snapshot.updateStatus, .idle)
+    }
+
+    func testUpdaterBackgroundDetectionPresentsWindowRespectsSkippedVersionAndDoesNotAutoInstall() async throws {
+        let suite = "com.bobclip.integration.updater.bg.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        let release = makeTestUpdateRelease(version: "2.0.0")
+        let releaseClient = StubUpdateReleaseClient(release: release)
+        let installer = RecordingUpdateInstaller()
+        let updateController = UpdateController(
+            defaultsStore: defaultsStore,
+            releaseClient: releaseClient,
+            installer: installer,
+            currentVersionProvider: { "1.1.0" },
+            autoRelaunchPollInterval: 0.01
+        )
+        let presenter = RecordingSettingsPresenter()
+        let (coordinator, _, _, _) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            settingsPresenter: presenter,
+            updateController: updateController
+        )
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+
+        XCTAssertFalse(coordinator.defaultsStore.automaticallyInstallUpdates)
+
+        let outcome = await coordinator.updateController.checkForUpdates(userInitiated: false)
+        XCTAssertEqual(outcome, .updateAvailable(release))
+        XCTAssertEqual(presenter.showSoftwareUpdateCount, 1)
+        XCTAssertEqual(installer.downloadCallCount, 0)
+        XCTAssertEqual(installer.installCallCount, 0)
+        XCTAssertEqual(coordinator.updateController.currentStatus, .available(release: release, isDownloaded: false))
+        XCTAssertEqual(presenter.updateStatusHistory.last, .available(release: release, isDownloaded: false))
+
+        // Skip version over IPC
+        let skipRequestID = UUID()
+        presenter.simulateClientMessage(.performUpdateAction(.skipVersion("2.0.0"), requestID: skipRequestID))
+        try await waitUntil(timeout: 2.0) {
+            presenter.sentMessages.contains { _, message in
+                if case .ack(let id, nil) = message { return id == skipRequestID }
+                return false
+            }
+        }
+        XCTAssertEqual(coordinator.defaultsStore.skippedUpdateVersion, "2.0.0")
+        XCTAssertEqual(coordinator.updateController.currentStatus, .idle)
+
+        // Subsequent background check must respect skippedUpdateVersion silently
+        let skippedOutcome = await coordinator.updateController.checkForUpdates(userInitiated: false)
+        XCTAssertEqual(skippedOutcome, .upToDate(currentVersion: "1.1.0"))
+        XCTAssertEqual(presenter.showSoftwareUpdateCount, 1)
+        XCTAssertEqual(installer.installCallCount, 0)
+    }
+
+    func testUpdaterManualCheckBypassesSkippedVersionPresentsWhenNewerAndEmitsUpToDateWhenCurrent() async throws {
+        let suite = "com.bobclip.integration.updater.manual.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        defaultsStore.skippedUpdateVersion = "2.0.0"
+
+        let newerRelease = makeTestUpdateRelease(version: "2.0.0")
+        let releaseClient = StubUpdateReleaseClient(release: newerRelease)
+        let installer = RecordingUpdateInstaller()
+        let updateController = UpdateController(
+            defaultsStore: defaultsStore,
+            releaseClient: releaseClient,
+            installer: installer,
+            currentVersionProvider: { "1.1.0" },
+            autoRelaunchPollInterval: 0.01
+        )
+        let presenter = RecordingSettingsPresenter()
+        let (coordinator, _, _, _) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            settingsPresenter: presenter,
+            updateController: updateController
+        )
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+
+        // Manual check from About bypasses skippedUpdateVersion and presents Software Update
+        presenter.simulateClientMessage(.checkForUpdates(userInitiated: true, requestID: UUID()))
+        try await waitUntil(timeout: 2.0) {
+            presenter.checkForUpdatesCompletions.count == 1
+        }
+        XCTAssertEqual(presenter.showSoftwareUpdateCount, 1)
+        XCTAssertEqual(presenter.checkForUpdatesCompletions.first?.userInitiated, true)
+        XCTAssertEqual(presenter.checkForUpdatesCompletions.first?.outcome, .updateAvailable(newerRelease))
+
+        // When current >= latest, manual check emits .upToDate and does not present Software Update
+        releaseClient.setRelease(makeTestUpdateRelease(version: "1.1.0"))
+        presenter.simulateClientMessage(.checkForUpdates(userInitiated: true, requestID: UUID()))
+        try await waitUntil(timeout: 2.0) {
+            presenter.checkForUpdatesCompletions.count == 2
+        }
+        XCTAssertEqual(presenter.showSoftwareUpdateCount, 1)
+        XCTAssertEqual(presenter.checkForUpdatesCompletions.last?.userInitiated, true)
+        XCTAssertEqual(presenter.checkForUpdatesCompletions.last?.outcome, .upToDate(currentVersion: "1.1.0"))
+    }
+
+    func testUpdaterAutoInstallTriggersDownloadInstallAndTerminationWhenIdle() async throws {
+        let suite = "com.bobclip.integration.updater.auto.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        let release = makeTestUpdateRelease(version: "2.1.0")
+        let releaseClient = StubUpdateReleaseClient(release: release)
+        let installer = RecordingUpdateInstaller()
+        let updateController = UpdateController(
+            defaultsStore: defaultsStore,
+            releaseClient: releaseClient,
+            installer: installer,
+            currentVersionProvider: { "1.1.0" },
+            autoRelaunchPollInterval: 0.01
+        )
+        var terminationCalls = 0
+        updateController.requestApplicationTermination = {
+            terminationCalls += 1
+        }
+
+        let presenter = RecordingSettingsPresenter()
+        let (coordinator, _, _, _) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            settingsPresenter: presenter,
+            updateController: updateController
+        )
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+
+        // Enable auto-install via Settings IPC patch
+        let patchRequestID = UUID()
+        presenter.simulateClientMessage(
+            .updateGeneral(SettingsGeneralPatch(automaticallyInstallUpdates: true), requestID: patchRequestID)
+        )
+        try await waitUntil(timeout: 2.0) {
+            coordinator.defaultsStore.automaticallyInstallUpdates
+        }
+
+        let outcome = await coordinator.updateController.checkForUpdates(userInitiated: false)
+        await coordinator.updateController.waitForActiveInstall()
+
+        XCTAssertEqual(outcome, .updateAvailable(release))
+        XCTAssertEqual(installer.downloadCallCount, 1)
+        XCTAssertEqual(installer.installCallCount, 1)
+        XCTAssertEqual(terminationCalls, 1)
+        XCTAssertEqual(presenter.showSoftwareUpdateCount, 0)
+    }
+
+    func testUpdaterIPCRoundTripSyncsUpdateStatusAndAutomaticallyInstallUpdates() async throws {
+        let suite = "com.bobclip.integration.updater.ipc.\(UUID().uuidString)"
+        let userDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        let defaultsStore = DefaultsStore(defaults: userDefaults)
+        let release = makeTestUpdateRelease(version: "2.2.0")
+        let releaseClient = StubUpdateReleaseClient(release: release)
+        let installer = RecordingUpdateInstaller()
+        let updateController = UpdateController(
+            defaultsStore: defaultsStore,
+            releaseClient: releaseClient,
+            installer: installer,
+            currentVersionProvider: { "1.1.0" },
+            autoRelaunchPollInterval: 0.01
+        )
+
+        let socketPath = SettingsUnixSocketServer.makeDefaultSocketPath()
+        let presenter = OutOfProcessSettingsPresenter(
+            socketPath: socketPath,
+            executableURLProvider: { nil }
+        )
+        let (coordinator, _, _, _) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            settingsPresenter: presenter,
+            updateController: updateController
+        )
+        await coordinator.start()
+        defer {
+            Task { await coordinator.stop() }
+        }
+
+        _ = try presenter.ensureServerRunning()
+
+        let client = SettingsUnixSocketClient(socketPath: socketPath)
+        defer { client.close() }
+
+        let received = LockList<SettingsHostToUIMessage>()
+        client.onMessage = { message in
+            received.append(message)
+        }
+        try client.connect()
+        client.send(.ready(pid: Darwin.getpid()))
+
+        try await waitUntil(timeout: 2.0) {
+            received.values.contains {
+                if case .hostSnapshot = $0 { return true }
+                return false
+            }
+        }
+
+        guard case .hostSnapshot(let initialSnapshot) = received.values.first(where: {
+            if case .hostSnapshot = $0 { return true }
+            return false
+        }) else {
+            XCTFail("Expected initial hostSnapshot")
+            return
+        }
+        XCTAssertFalse(initialSnapshot.general.automaticallyInstallUpdates)
+        XCTAssertEqual(initialSnapshot.updateStatus, .idle)
+
+        let settingsVM = SettingsViewModel(
+            defaultsStore: DefaultsStore(defaults: userDefaults),
+            userDefaults: userDefaults,
+            accessibilityTrustProvider: { true },
+            adHocSignatureProvider: { false },
+            isRemoteMode: true
+        )
+        settingsVM.applyHostSnapshot(initialSnapshot)
+        XCTAssertFalse(settingsVM.automaticallyInstallUpdates)
+
+        // Toggle automaticallyInstallUpdates over real Unix socket IPC
+        let toggleRequestID = UUID()
+        let toggleAck = await client.sendAndWaitAck(
+            .updateGeneral(SettingsGeneralPatch(automaticallyInstallUpdates: true), requestID: toggleRequestID),
+            requestID: toggleRequestID,
+            timeout: 2.0
+        )
+        XCTAssertNil(toggleAck)
+        XCTAssertTrue(coordinator.defaultsStore.automaticallyInstallUpdates)
+        let updatedSnapshot = await coordinator.buildHostSnapshot()
+        XCTAssertTrue(updatedSnapshot.general.automaticallyInstallUpdates)
+
+        // Trigger manual check for updates over IPC and verify status, present, and completion messages
+        let checkRequestID = UUID()
+        let checkAck = await client.sendAndWaitAck(
+            .checkForUpdates(userInitiated: true, requestID: checkRequestID),
+            requestID: checkRequestID,
+            timeout: 2.0
+        )
+        XCTAssertNil(checkAck)
+
+        try await waitUntil(timeout: 2.0) {
+            received.values.contains {
+                if case .checkForUpdatesCompleted(true, .updateAvailable) = $0 { return true }
+                return false
+            }
+        }
+
+        XCTAssertTrue(received.values.contains(.present(.softwareUpdate)))
+        XCTAssertTrue(received.values.contains(.updateStatusChanged(.available(release: release, isDownloaded: false))))
+
+        let updateVM = SoftwareUpdateViewModel(automaticallyInstallUpdates: settingsVM.automaticallyInstallUpdates)
+        for msg in received.values {
+            switch msg {
+            case .updateStatusChanged(let status):
+                settingsVM.apply(updateStatus: status)
+                updateVM.apply(status: status, currentVersion: "1.1.0")
+            case .checkForUpdatesCompleted(let manual, let outcome):
+                settingsVM.apply(checkOutcome: outcome, userInitiated: manual)
+            default:
+                break
+            }
+        }
+
+        XCTAssertEqual(settingsVM.availableUpdateVersion, "2.2.0")
+        XCTAssertEqual(updateVM.targetVersion, "2.2.0")
+        XCTAssertEqual(updateVM.currentVersion, "1.1.0")
+        XCTAssertEqual(updateVM.phase, .available)
+    }
+
+    private func waitUntil(
+        timeout: TimeInterval,
+        pollIntervalNanoseconds: UInt64 = 10_000_000,
+        condition: @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            if condition() {
+                return
+            }
+            try await Task.sleep(nanoseconds: pollIntervalNanoseconds)
+        }
+        XCTFail("Timed out waiting for condition after \(timeout)s")
+    }
 }
 
 @MainActor
@@ -2906,10 +3226,13 @@ private final class RecordingSettingsPresenter: SettingsUIPresenting {
     private(set) var showSettingsPanes: [String?] = []
     private(set) var showIconPickerCount = 0
     private(set) var showDebugConsoleCount = 0
+    private(set) var showSoftwareUpdateCount = 0
     private(set) var lastAccessibilityStatus: (isTrusted: Bool, isAdHocSigned: Bool)?
     private(set) var lastEnabled: Bool?
     private(set) var lastLanguage: AppLanguage?
     private(set) var lastPersistenceSnapshot: SettingsPersistenceSnapshot?
+    private(set) var updateStatusHistory: [UpdateStatusSnapshot] = []
+    private(set) var checkForUpdatesCompletions: [(userInitiated: Bool, outcome: CheckForUpdatesOutcome)] = []
     private(set) var sentMessages: [(UUID, SettingsHostToUIMessage)] = []
     private(set) var broadcastMessages: [SettingsHostToUIMessage] = []
     private(set) var stopCount = 0
@@ -2930,6 +3253,10 @@ private final class RecordingSettingsPresenter: SettingsUIPresenting {
         showDebugConsoleCount += 1
     }
 
+    func showSoftwareUpdate() {
+        showSoftwareUpdateCount += 1
+    }
+
     func notifyAccessibilityChanged(isTrusted: Bool, isAdHocSigned: Bool) {
         lastAccessibilityStatus = (isTrusted, isAdHocSigned)
     }
@@ -2944,6 +3271,14 @@ private final class RecordingSettingsPresenter: SettingsUIPresenting {
 
     func notifyPersistenceUpdated(_ snapshot: SettingsPersistenceSnapshot) {
         lastPersistenceSnapshot = snapshot
+    }
+
+    func notifyUpdateStatusChanged(_ status: UpdateStatusSnapshot) {
+        updateStatusHistory.append(status)
+    }
+
+    func notifyCheckForUpdatesCompleted(userInitiated: Bool, outcome: CheckForUpdatesOutcome) {
+        checkForUpdatesCompletions.append((userInitiated: userInitiated, outcome: outcome))
     }
 
     func send(_ message: SettingsHostToUIMessage, to clientID: UUID) {
@@ -3413,5 +3748,53 @@ private final class LockList<T: Sendable>: @unchecked Sendable {
 
     func append(_ value: T) {
         lock.withLock { storage.append(value) }
+    }
+}
+
+private final class StubUpdateReleaseClient: UpdateReleaseChecking, @unchecked Sendable {
+    private let lock = NSLock()
+    private var release: UpdateReleaseInfo?
+
+    init(release: UpdateReleaseInfo?) {
+        self.release = release
+    }
+
+    func setRelease(_ newRelease: UpdateReleaseInfo?) {
+        lock.withLock { release = newRelease }
+    }
+
+    func fetchLatestRelease() async throws -> UpdateReleaseInfo? {
+        lock.withLock { release }
+    }
+
+    func fetchChecksumsText(from url: URL) async throws -> String {
+        ""
+    }
+}
+
+private final class RecordingUpdateInstaller: AppUpdateInstalling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var downloads = 0
+    private var installs = 0
+
+    var downloadCallCount: Int { lock.withLock { downloads } }
+    var installCallCount: Int { lock.withLock { installs } }
+
+    func cachedDMGURL(for release: UpdateReleaseInfo) -> URL? {
+        nil
+    }
+
+    func downloadAndVerifyDMG(
+        for release: UpdateReleaseInfo,
+        onProgress: @escaping @Sendable (UpdateProgressInfo) -> Void
+    ) async throws -> URL {
+        lock.withLock { downloads += 1 }
+        onProgress(UpdateProgressInfo(phase: .downloading, downloadedBytes: 100, totalBytes: 200))
+        onProgress(UpdateProgressInfo(phase: .verifying, downloadedBytes: 200, totalBytes: 200))
+        return FileManager.default.temporaryDirectory.appendingPathComponent(release.dmgAssetName)
+    }
+
+    func installAndScheduleRelaunch(dmgURL: URL, release: UpdateReleaseInfo) async throws {
+        lock.withLock { installs += 1 }
     }
 }

@@ -18,11 +18,14 @@ public protocol SettingsUIPresenting: AnyObject {
         onSelect: (@MainActor @Sendable (ParsedIconSpecifier) -> Void)?
     )
     func showDebugConsole()
+    func showSoftwareUpdate()
 
     func notifyAccessibilityChanged(isTrusted: Bool, isAdHocSigned: Bool)
     func notifyEnabledChanged(_ enabled: Bool)
     func notifyLanguageChanged(_ language: AppLanguage)
     func notifyPersistenceUpdated(_ snapshot: SettingsPersistenceSnapshot)
+    func notifyUpdateStatusChanged(_ status: UpdateStatusSnapshot)
+    func notifyCheckForUpdatesCompleted(userInitiated: Bool, outcome: CheckForUpdatesOutcome)
 
     func send(_ message: SettingsHostToUIMessage, to clientID: UUID)
     func broadcast(_ message: SettingsHostToUIMessage)
@@ -132,6 +135,10 @@ public final class OutOfProcessSettingsPresenter: SettingsUIPresenting {
         presentTarget(.debugConsole)
     }
 
+    public func showSoftwareUpdate() {
+        presentTarget(.softwareUpdate)
+    }
+
     public func notifyAccessibilityChanged(isTrusted: Bool, isAdHocSigned: Bool) {
         guard !readyClientIDs.isEmpty else { return }
         broadcast(.accessibilityChanged(isTrusted: isTrusted, isAdHocSigned: isAdHocSigned))
@@ -150,6 +157,16 @@ public final class OutOfProcessSettingsPresenter: SettingsUIPresenting {
     public func notifyPersistenceUpdated(_ snapshot: SettingsPersistenceSnapshot) {
         guard !readyClientIDs.isEmpty else { return }
         broadcast(.persistenceUpdated(snapshot))
+    }
+
+    public func notifyUpdateStatusChanged(_ status: UpdateStatusSnapshot) {
+        guard !readyClientIDs.isEmpty else { return }
+        broadcast(.updateStatusChanged(status))
+    }
+
+    public func notifyCheckForUpdatesCompleted(userInitiated: Bool, outcome: CheckForUpdatesOutcome) {
+        guard !readyClientIDs.isEmpty else { return }
+        broadcast(.checkForUpdatesCompleted(userInitiated: userInitiated, outcome: outcome))
     }
 
     public func send(_ message: SettingsHostToUIMessage, to clientID: UUID) {

@@ -148,6 +148,9 @@ private final class BobClipSettingsAppDelegate: NSObject, NSApplicationDelegate 
     private var sourceViewerWindowController: SourceViewerWindowController?
     private var debugConsoleViewModel: DebugConsoleViewModel?
     private var debugConsoleWindowController: DebugConsoleWindowController?
+    private var softwareUpdateViewModel: SoftwareUpdateViewModel?
+    private var softwareUpdateWindowController: SoftwareUpdateWindowController?
+    private var latestUpdateStatus: UpdateStatusSnapshot = .idle
 
     private var pendingPackageFileRequests: [UUID: CheckedContinuation<[LoadedPackageFile], Never>] = [:]
     private var pendingResetAccessibilityRequests: [UUID: CheckedContinuation<(didReset: Bool, isTrusted: Bool), Never>] = [:]
@@ -376,6 +379,17 @@ private final class BobClipSettingsAppDelegate: NSObject, NSApplicationDelegate 
         vm.onViewSource = { [weak self] package, files in
             self?.presentSourceViewer(package: package, files: files)
         }
+        vm.onCheckForUpdates = { [weak self] in
+            guard let self, let client = self.client, client.isConnected else { return }
+            self.settingsViewModel.isCheckingForUpdates = true
+            client.send(.checkForUpdates(userInitiated: true, requestID: UUID()))
+        }
+        vm.onOpenSoftwareUpdate = { [weak self] in
+            self?.presentSoftwareUpdate()
+        }
+        vm.onSetAutomaticallyInstallUpdates = { [weak self] value in
+            self?.softwareUpdateViewModel?.applyRemoteAutomaticallyInstallUpdates(value)
+        }
     }
 
     // MARK: - Host Message Dispatch
@@ -383,7 +397,12 @@ private final class BobClipSettingsAppDelegate: NSObject, NSApplicationDelegate 
     private func handleHostMessage(_ message: SettingsHostToUIMessage) {
         switch message {
         case .hostSnapshot(let snapshot):
+            latestUpdateStatus = snapshot.updateStatus
             settingsViewModel.applyHostSnapshot(snapshot)
+            if let vm = softwareUpdateViewModel {
+                vm.applyRemoteAutomaticallyInstallUpdates(snapshot.general.automaticallyInstallUpdates)
+                vm.apply(status: snapshot.updateStatus, currentVersion: snapshot.metadata.version)
+            }
 
         case .present(let target):
             presentTarget(target)
@@ -427,6 +446,15 @@ private final class BobClipSettingsAppDelegate: NSObject, NSApplicationDelegate 
         case .debugConsoleEntry(let entry):
             debugConsoleViewModel?.appendRemoteEntry(entry)
 
+        case .updateStatusChanged(let status):
+            latestUpdateStatus = status
+            settingsViewModel.apply(updateStatus: status)
+            let currentVersion = settingsViewModel.hostMetadata?.version ?? AppInfo.version
+            softwareUpdateViewModel?.apply(status: status, currentVersion: currentVersion)
+
+        case .checkForUpdatesCompleted(let userInitiated, let outcome):
+            settingsViewModel.apply(checkOutcome: outcome, userInitiated: userInitiated)
+
         case .ack:
             break
 
@@ -468,6 +496,9 @@ private final class BobClipSettingsAppDelegate: NSObject, NSApplicationDelegate 
                 let files = await self.requestPackageFiles(extensionID: extensionID)
                 self.presentSourceViewer(package: pkg, files: files)
             }
+
+        case .softwareUpdate:
+            presentSoftwareUpdate()
         }
     }
 
@@ -538,6 +569,56 @@ private final class BobClipSettingsAppDelegate: NSObject, NSApplicationDelegate 
             return created
         }()
         controller.showSource(for: package, files: files)
+    }
+
+    private func resolvedSoftwareUpdateViewModel() -> SoftwareUpdateViewModel {
+        if let existing = softwareUpdateViewModel {
+            return existing
+        }
+        let currentVersion = settingsViewModel.hostMetadata?.version ?? AppInfo.version
+        let vm = SoftwareUpdateViewModel(
+            appName: AppInfo.appName,
+            currentVersion: currentVersion,
+            automaticallyInstallUpdates: settingsViewModel.automaticallyInstallUpdates
+        )
+        vm.apply(status: latestUpdateStatus, currentVersion: currentVersion)
+        vm.onInstallAndRelaunch = { [weak self] in
+            self?.client?.send(.performUpdateAction(.installAndRelaunch, requestID: UUID()))
+        }
+        vm.onSkipVersion = { [weak self] version in
+            guard let self else { return }
+            self.client?.send(.performUpdateAction(.skipVersion(version), requestID: UUID()))
+            self.softwareUpdateWindowController?.close()
+        }
+        vm.onCancelDownload = { [weak self] in
+            self?.client?.send(.performUpdateAction(.cancelDownload, requestID: UUID()))
+        }
+        vm.onSetAutomaticallyInstallUpdates = { [weak self] value in
+            guard let self else { return }
+            self.settingsViewModel.applyRemoteAutomaticallyInstallUpdates(value)
+            self.client?.send(
+                .updateGeneral(
+                    SettingsGeneralPatch(automaticallyInstallUpdates: value),
+                    requestID: UUID()
+                )
+            )
+        }
+        softwareUpdateViewModel = vm
+        return vm
+    }
+
+    private func presentSoftwareUpdate() {
+        cancelIdleExitTimer()
+        let vm = resolvedSoftwareUpdateViewModel()
+        let currentVersion = settingsViewModel.hostMetadata?.version ?? AppInfo.version
+        vm.applyRemoteAutomaticallyInstallUpdates(settingsViewModel.automaticallyInstallUpdates)
+        vm.apply(status: latestUpdateStatus, currentVersion: currentVersion)
+        let controller = softwareUpdateWindowController ?? {
+            let created = SoftwareUpdateWindowController(viewModel: vm)
+            softwareUpdateWindowController = created
+            return created
+        }()
+        controller.showSoftwareUpdate()
     }
 
     // MARK: - Async Request Helpers
