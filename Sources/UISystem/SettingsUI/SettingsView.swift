@@ -29,7 +29,7 @@ public struct SettingsView: View {
                 case .app:
                     AppsRulesSettingsPane(viewModel: viewModel)
                 case .about:
-                    AboutSettingsPane(hostMetadata: viewModel.hostMetadata)
+                    AboutSettingsPane(viewModel: viewModel)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -840,19 +840,23 @@ private struct AppsRulesSettingsPane: View {
 // MARK: - About Pane
 
 internal struct AboutSettingsPane: View {
-    var hostMetadata: HostAppMetadata? = nil
+    @ObservedObject var viewModel: SettingsViewModel
     @ObservedObject private var l10n = LocalizationStore.shared
 
+    init(viewModel: SettingsViewModel = SettingsViewModel()) {
+        self.viewModel = viewModel
+    }
+
     private var displayedVersion: String {
-        hostMetadata?.version ?? AppInfo.version
+        viewModel.hostMetadata?.version ?? AppInfo.version
     }
 
     private var displayedBuildNumber: String {
-        hostMetadata?.buildNumber ?? AppInfo.buildNumber
+        viewModel.hostMetadata?.buildNumber ?? AppInfo.buildNumber
     }
 
     private var displayedBuildSummary: String {
-        hostMetadata?.buildSummaryString ?? AppInfo.buildSummaryString
+        viewModel.hostMetadata?.buildSummaryString ?? AppInfo.buildSummaryString
     }
 
     private var appIconImage: NSImage {
@@ -865,6 +869,28 @@ internal struct AboutSettingsPane: View {
             return fileImage
         }
         return NSApplication.shared.applicationIconImage
+    }
+
+    private var updateAlertPresented: Binding<Bool> {
+        Binding(
+            get: { viewModel.aboutUpdateAlert != nil },
+            set: { isPresented in
+                if !isPresented {
+                    viewModel.aboutUpdateAlert = nil
+                }
+            }
+        )
+    }
+
+    private var updateAlertTitle: String {
+        switch viewModel.aboutUpdateAlert {
+        case .upToDate:
+            return l10n.format("update.alert.up_to_date_title_format", AppInfo.appName)
+        case .failed:
+            return l10n.t("update.alert.error_title")
+        case .none:
+            return ""
+        }
     }
 
     var body: some View {
@@ -895,6 +921,43 @@ internal struct AboutSettingsPane: View {
                 .textSelection(.enabled)
 
             VStack(alignment: .center, spacing: 8) {
+                Button {
+                    viewModel.checkForUpdates()
+                } label: {
+                    if viewModel.isCheckingForUpdates {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(l10n.t("settings.about.checking_updates"))
+                        }
+                    } else {
+                        Text(l10n.t("settings.about.check_for_updates"))
+                    }
+                }
+                .disabled(viewModel.isCheckingForUpdates)
+
+                if let availableVersion = viewModel.availableUpdateVersion, !availableVersion.isEmpty {
+                    Button(l10n.format("settings.about.update_available_format", availableVersion)) {
+                        viewModel.onOpenSoftwareUpdate?()
+                    }
+                    .buttonStyle(.link)
+                    .font(.system(size: 12))
+                } else if viewModel.didConfirmUpToDate {
+                    Text(l10n.t("settings.about.up_to_date_status"))
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
+
+                Toggle(
+                    l10n.t("settings.about.auto_update_toggle"),
+                    isOn: $viewModel.automaticallyInstallUpdates
+                )
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+            }
+            .padding(.top, 18)
+
+            VStack(alignment: .center, spacing: 8) {
                 HStack(spacing: 4) {
                     Text(l10n.t("settings.about.website_label"))
                         .font(.system(size: 13))
@@ -908,11 +971,33 @@ internal struct AboutSettingsPane: View {
                         .font(.system(size: 13))
                 }
             }
-            .padding(.top, 22)
+            .padding(.top, 18)
 
             Spacer()
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .alert(
+            updateAlertTitle,
+            isPresented: updateAlertPresented,
+            presenting: viewModel.aboutUpdateAlert
+        ) { alert in
+            switch alert {
+            case .upToDate:
+                Button(l10n.t("update.alert.ok"), role: .cancel) {}
+            case .failed(_, let releaseURL):
+                Button(l10n.t("update.button.open_release_page")) {
+                    NSWorkspace.shared.open(releaseURL)
+                }
+                Button(l10n.t("update.alert.ok"), role: .cancel) {}
+            }
+        } message: { alert in
+            switch alert {
+            case .upToDate(let version):
+                Text(l10n.format("update.alert.up_to_date_message_format", AppInfo.appName, version))
+            case .failed(let message, _):
+                Text(message)
+            }
+        }
     }
 }

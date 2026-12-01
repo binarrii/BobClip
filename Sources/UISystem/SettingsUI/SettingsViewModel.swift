@@ -21,6 +21,22 @@ public struct RunningAppInfo: Sendable, Equatable, Hashable, Identifiable {
 /// Observable state and business logic backing BobClip's SwiftUI Settings UI.
 @MainActor
 public final class SettingsViewModel: ObservableObject {
+    public enum AboutUpdateAlert: Equatable, Identifiable, Sendable {
+        case upToDate(version: String)
+        case failed(message: String, releaseURL: URL)
+
+        public var id: String {
+            switch self {
+            case .upToDate(let version):
+                return "upToDate:\(version)"
+            case .failed(let message, let releaseURL):
+                return "failed:\(message):\(releaseURL.absoluteString)"
+            }
+        }
+    }
+
+    public static let automaticallyInstallUpdatesDefaultsKey = "BobClipAutomaticallyInstallUpdates"
+
     private let defaultsStore: DefaultsStore
     private let userDefaults: UserDefaults
     private let persistenceStore: (any PersistenceStoring)?
@@ -229,6 +245,25 @@ public final class SettingsViewModel: ObservableObject {
     @Published public var websiteRules: [WebsiteRule] = []
     @Published public var runningApps: [RunningAppInfo] = []
 
+    // Software Updates (About pane)
+    @Published public var automaticallyInstallUpdates: Bool {
+        didSet {
+            guard !isApplyingRemoteSnapshot else { return }
+            if let onSetAutomaticallyInstallUpdates {
+                onSetAutomaticallyInstallUpdates(automaticallyInstallUpdates)
+            } else {
+                userDefaults.set(
+                    automaticallyInstallUpdates,
+                    forKey: Self.automaticallyInstallUpdatesDefaultsKey
+                )
+            }
+        }
+    }
+    @Published public var isCheckingForUpdates: Bool = false
+    @Published public var availableUpdateVersion: String? = nil
+    @Published public var didConfirmUpToDate: Bool = false
+    @Published public var aboutUpdateAlert: AboutUpdateAlert? = nil
+
     // Integration hooks for AppShell / Out-of-Process IPC
     public var onInstallFromFile: (@MainActor @Sendable (URL) -> Void)?
     public var onInstallFromSnippet: (@MainActor @Sendable (String) -> Void)?
@@ -243,6 +278,9 @@ public final class SettingsViewModel: ObservableObject {
     public var onSaveWebsiteRules: (@MainActor @Sendable ([WebsiteRule]) -> Void)?
     public var onRequestPackageFiles: (@MainActor @Sendable (String) async -> [LoadedPackageFile])?
     public var onResetAccessibilityPermission: (@MainActor @Sendable () async -> (didReset: Bool, isTrusted: Bool))?
+    public var onCheckForUpdates: (@MainActor @Sendable () -> Void)?
+    public var onOpenSoftwareUpdate: (@MainActor @Sendable () -> Void)?
+    public var onSetAutomaticallyInstallUpdates: (@MainActor @Sendable (Bool) -> Void)?
 
     public init(
         defaultsStore: DefaultsStore = .shared,
@@ -291,6 +329,9 @@ public final class SettingsViewModel: ObservableObject {
         self.holdTriggerEnabled = defaultsStore.holdTriggerEnabled
         self.addressBarTriggerEnabled = defaultsStore.addressBarTriggerEnabled
         self.appRuleMode = defaultsStore.appRuleMode
+        self.automaticallyInstallUpdates = userDefaults.bool(
+            forKey: Self.automaticallyInstallUpdatesDefaultsKey
+        )
 
         self.layoutItems = initialLayoutItems.sorted { $0.sortKey < $1.sortKey }
         self.selectedItemID = self.layoutItems.first?.id
@@ -395,6 +436,19 @@ public final class SettingsViewModel: ObservableObject {
         } else {
             BobClipL10n.shared.setLanguage(language)
         }
+    }
+
+    public func applyRemoteAutomaticallyInstallUpdates(_ value: Bool) {
+        isApplyingRemoteSnapshot = true
+        defer { isApplyingRemoteSnapshot = false }
+        if self.automaticallyInstallUpdates != value {
+            self.automaticallyInstallUpdates = value
+        }
+    }
+
+    public func checkForUpdates() {
+        guard !isCheckingForUpdates else { return }
+        onCheckForUpdates?()
     }
 
     // MARK: - Pane Routing

@@ -198,6 +198,11 @@ public final class BobClipL10n: @unchecked Sendable {
         "settings.about.version_format": "Version: %@ (%@)",
         "settings.about.website_label": "Website:",
         "settings.about.github_label": "GitHub:",
+        "settings.about.check_for_updates": "Check for Updates…",
+        "settings.about.checking_updates": "Checking for Updates…",
+        "settings.about.up_to_date_status": "You’re up to date",
+        "settings.about.update_available_format": "Update available: v%@",
+        "settings.about.auto_update_toggle": "Automatically download and install updates",
 
         // Settings -> General
         "settings.general.section.application": "Application",
@@ -372,7 +377,27 @@ public final class BobClipL10n: @unchecked Sendable {
         "source.version_format": "Version: %@",
         "source.author_format": "Author: %@",
         "source.entitlements_format": "Entitlements: %@",
-        "source.binary_data_format": "<Binary data: %d bytes>"
+        "source.binary_data_format": "<Binary data: %d bytes>",
+
+        // Software Update
+        "update.window.title": "Software Update",
+        "update.headline_format": "A new version of %@ is ready to install!",
+        "update.detail_available_format": "%@ %@ is now available (you have %@). Would you like to install %@ now?",
+        "update.detail_downloaded_format": "%@ %@ has been downloaded and is ready to use. Would you like to install %@ now?",
+        "update.release_notes_label": "Release Notes:",
+        "update.release_notes_empty": "No release notes provided for this version.",
+        "update.auto_install_future": "Automatically download and install updates in the future",
+        "update.button.skip_version": "Skip This Version",
+        "update.button.install_and_relaunch": "Install and Relaunch",
+        "update.button.open_release_page": "View on GitHub",
+        "update.progress.downloading": "Downloading update…",
+        "update.progress.downloading_format": "Downloading update… %@ of %@",
+        "update.progress.verifying": "Verifying update package…",
+        "update.progress.installing": "Installing update and relaunching…",
+        "update.alert.up_to_date_title_format": "%@ is up to date",
+        "update.alert.up_to_date_message_format": "%@ %@ is currently the newest version available.",
+        "update.alert.error_title": "Update Check Failed",
+        "update.alert.ok": "OK"
     ]
 
     public static let spanishStrings: [String: String] = [
@@ -406,6 +431,11 @@ public final class BobClipL10n: @unchecked Sendable {
         "settings.about.version_format": "Versión: %@ (%@)",
         "settings.about.website_label": "Sitio web:",
         "settings.about.github_label": "GitHub:",
+        "settings.about.check_for_updates": "Buscar actualizaciones…",
+        "settings.about.checking_updates": "Buscando actualizaciones…",
+        "settings.about.up_to_date_status": "Estás en la última versión",
+        "settings.about.update_available_format": "Actualización disponible: v%@",
+        "settings.about.auto_update_toggle": "Descargar e instalar actualizaciones automáticamente",
 
         // Settings -> General
         "settings.general.section.application": "Aplicación",
@@ -580,7 +610,27 @@ public final class BobClipL10n: @unchecked Sendable {
         "source.version_format": "Versión: %@",
         "source.author_format": "Autor: %@",
         "source.entitlements_format": "Permisos: %@",
-        "source.binary_data_format": "<Datos binarios: %d bytes>"
+        "source.binary_data_format": "<Datos binarios: %d bytes>",
+
+        // Software Update
+        "update.window.title": "Actualización de software",
+        "update.headline_format": "¡Una nueva versión de %@ está lista para instalarse!",
+        "update.detail_available_format": "%@ %@ ya está disponible (tienes %@). ¿Quieres instalar %@ ahora?",
+        "update.detail_downloaded_format": "%@ %@ se ha descargado y está listo para usarse. ¿Quieres instalar %@ ahora?",
+        "update.release_notes_label": "Notas de la versión:",
+        "update.release_notes_empty": "No se proporcionaron notas para esta versión.",
+        "update.auto_install_future": "Descargar e instalar actualizaciones automáticamente en el futuro",
+        "update.button.skip_version": "Omitir esta versión",
+        "update.button.install_and_relaunch": "Instalar y reiniciar",
+        "update.button.open_release_page": "Ver en GitHub",
+        "update.progress.downloading": "Descargando actualización…",
+        "update.progress.downloading_format": "Descargando actualización… %@ de %@",
+        "update.progress.verifying": "Verificando paquete de actualización…",
+        "update.progress.installing": "Instalando actualización y reiniciando…",
+        "update.alert.up_to_date_title_format": "%@ está actualizado",
+        "update.alert.up_to_date_message_format": "%@ %@ es actualmente la versión más reciente disponible.",
+        "update.alert.error_title": "Error al buscar actualizaciones",
+        "update.alert.ok": "Aceptar"
     ]
 
     public static let simplifiedChineseStrings: [String: String] = [
@@ -614,6 +664,11 @@ public final class BobClipL10n: @unchecked Sendable {
         "settings.about.version_format": "版本：%@ (%@)",
         "settings.about.website_label": "网站：",
         "settings.about.github_label": "GitHub：",
+        "settings.about.check_for_updates": "检查新版本",
+        "settings.about.checking_updates": "正在检查新版本…",
+        "settings.about.up_to_date_status": "当前已是最新版本",
+        "settings.about.update_available_format": "发现新版本：v%@",
+        "settings.about.auto_update_toggle": "自动下载并安装更新",
 
         // Settings -> General
         "settings.general.section.application": "应用程序",
@@ -788,7 +843,27 @@ public final class BobClipL10n: @unchecked Sendable {
         "source.version_format": "版本：%@",
         "source.author_format": "作者：%@",
         "source.entitlements_format": "权限：%@",
-        "source.binary_data_format": "<二进制数据：%d 字节>"
+        "source.binary_data_format": "<二进制数据：%d 字节>",
+
+        // Software Update
+        "update.window.title": "软件更新",
+        "update.headline_format": "新版本的 %@ 可以安装了",
+        "update.detail_available_format": "%@ %@ 现已可用（当前版本为 %@）。您想要现在安装 %@ 吗？",
+        "update.detail_downloaded_format": "%@ %@ 已下载完毕并可以使用。您想要现在安装 %@ 吗？",
+        "update.release_notes_label": "更新信息：",
+        "update.release_notes_empty": "此版本暂无更新信息。",
+        "update.auto_install_future": "以后自动下载并安装更新",
+        "update.button.skip_version": "跳过这个版本",
+        "update.button.install_and_relaunch": "安装并重启应用",
+        "update.button.open_release_page": "前往 GitHub 下载",
+        "update.progress.downloading": "正在下载更新…",
+        "update.progress.downloading_format": "正在下载更新… %@ / %@",
+        "update.progress.verifying": "正在校验更新包…",
+        "update.progress.installing": "正在安装更新并重启应用…",
+        "update.alert.up_to_date_title_format": "%@ 已是最新版本",
+        "update.alert.up_to_date_message_format": "%@ %@ 是目前可用的最新版本。",
+        "update.alert.error_title": "检查更新失败",
+        "update.alert.ok": "好"
     ]
 
     public static let traditionalChineseHKStrings: [String: String] = [
@@ -822,6 +897,11 @@ public final class BobClipL10n: @unchecked Sendable {
         "settings.about.version_format": "版本：%@ (%@)",
         "settings.about.website_label": "網站：",
         "settings.about.github_label": "GitHub：",
+        "settings.about.check_for_updates": "檢查新版本",
+        "settings.about.checking_updates": "正在檢查新版本…",
+        "settings.about.up_to_date_status": "目前已是最新版本",
+        "settings.about.update_available_format": "發現新版本：v%@",
+        "settings.about.auto_update_toggle": "自動下載並安裝更新",
 
         // Settings -> General
         "settings.general.section.application": "應用程式",
@@ -996,6 +1076,26 @@ public final class BobClipL10n: @unchecked Sendable {
         "source.version_format": "版本：%@",
         "source.author_format": "作者：%@",
         "source.entitlements_format": "權限：%@",
-        "source.binary_data_format": "<二進位資料：%d 位元組>"
+        "source.binary_data_format": "<二進位資料：%d 位元組>",
+
+        // Software Update
+        "update.window.title": "軟件更新",
+        "update.headline_format": "新版本的 %@ 可以安裝了",
+        "update.detail_available_format": "%@ %@ 現已推出（目前版本為 %@）。您想要現在安裝 %@ 嗎？",
+        "update.detail_downloaded_format": "%@ %@ 已下載完畢並可以使用。您想要現在安裝 %@ 嗎？",
+        "update.release_notes_label": "更新資訊：",
+        "update.release_notes_empty": "此版本暫無更新資訊。",
+        "update.auto_install_future": "以後自動下載並安裝更新",
+        "update.button.skip_version": "略過這個版本",
+        "update.button.install_and_relaunch": "安裝並重新啟動應用程式",
+        "update.button.open_release_page": "前往 GitHub 下載",
+        "update.progress.downloading": "正在下載更新…",
+        "update.progress.downloading_format": "正在下載更新… %@ / %@",
+        "update.progress.verifying": "正在驗證更新套件…",
+        "update.progress.installing": "正在安裝更新並重新啟動…",
+        "update.alert.up_to_date_title_format": "%@ 已是最新版本",
+        "update.alert.up_to_date_message_format": "%@ %@ 是目前可用的最新版本。",
+        "update.alert.error_title": "檢查更新失敗",
+        "update.alert.ok": "好"
     ]
 }
