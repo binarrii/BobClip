@@ -757,6 +757,75 @@ final class UpdateServiceTests: XCTestCase {
         XCTAssertEqual(checkerStale.fetchCount, 1)
     }
 
+    @MainActor
+    func testUpdateControllerSkipVersionDuringActiveDownloadRemainsIdle() async throws {
+        let (store, cleanup) = try makeIsolatedDefaultsStore()
+        defer { cleanup() }
+
+        let release = makeSampleRelease(version: "2.0.0")
+        let installer = MockUpdateInstaller(downloadDelayNanoseconds: 400_000_000)
+        let controller = UpdateController(
+            defaultsStore: store,
+            releaseClient: MockReleaseChecker(release: release),
+            installer: installer,
+            currentVersionProvider: { "1.1.0" }
+        )
+
+        _ = await controller.checkForUpdates(userInitiated: true)
+        XCTAssertEqual(controller.currentStatus, .available(release: release, isDownloaded: false))
+
+        controller.performUserAction(.installAndRelaunch)
+        try await Task.sleep(nanoseconds: 40_000_000)
+        guard case .inProgress(let activeRelease, _) = controller.currentStatus else {
+            XCTFail("Expected .inProgress status while download is running, got \(controller.currentStatus)")
+            return
+        }
+        XCTAssertEqual(activeRelease, release)
+
+        var recordedStatusesAfterSkip: [UpdateStatusSnapshot] = []
+        controller.onStatusChanged = { status in
+            recordedStatusesAfterSkip.append(status)
+        }
+        controller.performUserAction(.skipVersion(release.version))
+
+        // Wait for the cancelled download task's catch block to unwind cleanly.
+        try await Task.sleep(nanoseconds: 80_000_000)
+
+        XCTAssertEqual(store.skippedUpdateVersion, release.version)
+        XCTAssertEqual(controller.currentStatus, .idle)
+        XCTAssertEqual(recordedStatusesAfterSkip, [.idle])
+        XCTAssertEqual(installer.installCallCount, 0)
+    }
+
+    func testDefaultFileDownloaderPreCancelledTaskThrowsCancellationErrorWithoutLeaking() async throws {
+        let cacheDir = try makeTempDirectory(prefix: "BobClipPreCancelDownload")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let installer = AppUpdateInstaller(
+            cacheDirectory: cacheDir,
+            enforceTrustedHosts: true
+        )
+        let release = makeSampleRelease(version: "2.5.0")
+
+        let cancelledTask = Task<URL, Error> {
+            // Wait briefly until the outer scope cancels us before entering downloadAndVerifyDMG.
+            while !Task.isCancelled {
+                await Task.yield()
+            }
+            return try await installer.downloadAndVerifyDMG(for: release) { _ in }
+        }
+        cancelledTask.cancel()
+
+        do {
+            _ = try await cancelledTask.value
+            XCTFail("Expected pre-cancelled download task to throw CancellationError")
+        } catch is CancellationError {
+            // Expected: continuation resumed cleanly without leaking or performing network I/O.
+        } catch {
+            XCTFail("Expected CancellationError, got: \(error)")
+        }
+    }
+
     // MARK: - Helpers
 
     private func makeIsolatedDefaultsStore() throws -> (DefaultsStore, () -> Void) {

@@ -598,8 +598,7 @@ fi
                     delegate.start(task: task, session: session, continuation: continuation)
                 }
             } onCancel: {
-                task.cancel()
-                session.invalidateAndCancel()
+                delegate.cancel()
             }
         }
     }
@@ -613,6 +612,8 @@ private final class StreamingFileDownloadDelegate: NSObject, URLSessionDataDeleg
         var expectedBytes: Int64?
         var continuation: CheckedContinuation<Void, Error>?
         var session: URLSession?
+        var task: URLSessionDataTask?
+        var isCancelled = false
         var isCompleted = false
     }
 
@@ -633,11 +634,51 @@ private final class StreamingFileDownloadDelegate: NSObject, URLSessionDataDeleg
     }
 
     func start(task: URLSessionDataTask, session: URLSession, continuation: CheckedContinuation<Void, Error>) {
-        lock.withLock { state in
+        let alreadyCancelled: Bool = lock.withLock { state in
+            if state.isCancelled || state.isCompleted {
+                state.isCompleted = true
+                return true
+            }
             state.continuation = continuation
             state.session = session
+            state.task = task
+            return false
         }
+
+        if alreadyCancelled {
+            task.cancel()
+            session.invalidateAndCancel()
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+
         task.resume()
+    }
+
+    func cancel() {
+        let (continuation, handle, session, task) = lock.withLock {
+            state -> (CheckedContinuation<Void, Error>?, FileHandle?, URLSession?, URLSessionDataTask?) in
+            state.isCancelled = true
+            guard !state.isCompleted else { return (nil, nil, nil, nil) }
+            guard let cont = state.continuation else {
+                // `start(...)` has not run yet; it will observe `isCancelled == true` and resume immediately.
+                return (nil, nil, nil, nil)
+            }
+            state.isCompleted = true
+            let fh = state.fileHandle
+            let sess = state.session
+            let activeTask = state.task
+            state.continuation = nil
+            state.fileHandle = nil
+            state.session = nil
+            state.task = nil
+            return (cont, fh, sess, activeTask)
+        }
+
+        try? handle?.close()
+        task?.cancel()
+        session?.invalidateAndCancel()
+        continuation?.resume(throwing: CancellationError())
     }
 
     func urlSession(
@@ -678,9 +719,18 @@ private final class StreamingFileDownloadDelegate: NSObject, URLSessionDataDeleg
             FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
             let handle = try FileHandle(forWritingTo: destinationURL)
             let expected: Int64? = response.expectedContentLength > 0 ? response.expectedContentLength : nil
-            lock.withLock { state in
+            let accepted: Bool = lock.withLock { state in
+                guard !state.isCompleted, !state.isCancelled else {
+                    return false
+                }
                 state.fileHandle = handle
                 state.expectedBytes = expected
+                return true
+            }
+            guard accepted else {
+                try? handle.close()
+                completionHandler(.cancel)
+                return
             }
             onProgress(0, expected)
             completionHandler(.allow)
@@ -736,6 +786,7 @@ private final class StreamingFileDownloadDelegate: NSObject, URLSessionDataDeleg
             state.continuation = nil
             state.fileHandle = nil
             state.session = nil
+            state.task = nil
             return (cont, fh, sess)
         }
 

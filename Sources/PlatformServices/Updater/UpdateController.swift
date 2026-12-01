@@ -28,6 +28,7 @@ public final class UpdateController {
     private var activeCheckTask: Task<CheckForUpdatesOutcome, Never>?
     private var activeCheckUserInitiated: Bool = false
     private var activeInstallTask: Task<Void, Never>?
+    private var activeInstallToken: UUID?
     private var lastAvailableRelease: UpdateReleaseInfo?
 
     public init(
@@ -216,15 +217,21 @@ public final class UpdateController {
         case .installAndRelaunch:
             guard activeInstallTask == nil else { return }
             guard let release = activeReleaseForInstall() else { return }
+            let token = UUID()
+            activeInstallToken = token
             activeInstallTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 await self.performInstallFlow(for: release, automatic: false)
-                self.activeInstallTask = nil
+                if self.activeInstallToken == token {
+                    self.activeInstallTask = nil
+                    self.activeInstallToken = nil
+                }
             }
 
         case .skipVersion(let version):
             activeInstallTask?.cancel()
             activeInstallTask = nil
+            activeInstallToken = nil
             defaultsStore.skippedUpdateVersion = version
             if lastAvailableRelease?.version == version {
                 lastAvailableRelease = nil
@@ -234,6 +241,7 @@ public final class UpdateController {
         case .cancelDownload:
             activeInstallTask?.cancel()
             activeInstallTask = nil
+            activeInstallToken = nil
             if let release = activeReleaseForInstall() {
                 let isCached = installer.cachedDMGURL(for: release) != nil
                 setStatus(.available(release: release, isDownloaded: isCached))
@@ -319,6 +327,9 @@ public final class UpdateController {
             try await installer.installAndScheduleRelaunch(dmgURL: dmgURL, release: release)
             requestApplicationTermination?()
         } catch is CancellationError {
+            if defaultsStore.skippedUpdateVersion == release.version || currentStatus == .idle {
+                return
+            }
             let isCached = installer.cachedDMGURL(for: release) != nil
             setStatus(.available(release: release, isDownloaded: isCached))
         } catch {
