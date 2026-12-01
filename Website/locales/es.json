@@ -91,7 +91,7 @@
   "rules_browsers_val": "Activado para barra de direcciones y dominios",
   "rules_hotkey": "Atajo global",
   "rules_hotkey_val": "Configurable en Ajustes",
-  "about_version": "Versión: 1.1.0 (6)",
+  "about_version": "Versión: 1.2.0 (7)",
   "about_website_label": "Sitio web:",
   "about_github_label": "GitHub:",
   "extensions_title": "Extensiones BobClip con scripts",
@@ -145,7 +145,7 @@
   "geo_architecture_heading": "Arquitectura y privacidad",
   "geo_faq_heading": "Preguntas frecuentes",
   "geo_specs": [
-    "Versión: 1.1.0 (build 6)",
+    "Versión: 1.2.0 (build 7)",
     "Identificador de paquete: com.bobclip.app",
     "Servicio XPC: com.bobclip.app.script-runner (BobClipScriptRunner.xpc)",
     "Proceso de eventos: BobClipEventMonitor",
