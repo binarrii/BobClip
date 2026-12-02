@@ -13,7 +13,7 @@ import PlatformServices
 final class BobClipEndToEndTests: XCTestCase {
     func testMultiLanguageSwitchingUpdatesBuiltInPopupDescriptors() async throws {
         let suite = "com.bobclip.integration.l10n.\(UUID().uuidString)"
-        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+        let (coordinator, pasteboardBackend, _, userDefaults) = try makeIsolatedCoordinator(
             suiteName: suite,
             appLanguage: .english
         )
@@ -22,6 +22,7 @@ final class BobClipEndToEndTests: XCTestCase {
             BobClipL10n.shared.setLanguage(.system)
         }
 
+        await pasteboardBackend.simulateCopy(text: "clipboard-seed")
         await coordinator.start()
 
         let sampleText = "https://example.com hello"
@@ -86,6 +87,7 @@ final class BobClipEndToEndTests: XCTestCase {
         persistenceStore: CoreDataPersistenceStore? = nil,
         settingsPresenter: (any SettingsUIPresenting)? = nil,
         updateController: UpdateController? = nil,
+        actionExecutor: ActionExecutor? = nil,
         bundledExtensionsDirectory: URL? = nil,
         recordedURLs: LockList<URL>? = nil,
         recordedCombos: LockList<KeyComboSpec>? = nil,
@@ -131,6 +133,7 @@ final class BobClipEndToEndTests: XCTestCase {
             pasteboard: pasteboard,
             cursorDetector: cursorDetector ?? CursorDetector(),
             selectionGrabber: selectionGrabber,
+            actionExecutor: actionExecutor,
             iconRenderer: IconRenderer(userDefaults: userDefaults, allowHttpIcons: false),
             statusHUDController: StatusHUDController(),
             settingsPresenter: settingsPresenter ?? RecordingSettingsPresenter(),
@@ -3200,6 +3203,697 @@ final class BobClipEndToEndTests: XCTestCase {
         XCTAssertEqual(updateVM.targetVersion, "2.2.0")
         XCTAssertEqual(updateVM.currentVersion, "1.1.0")
         XCTAssertEqual(updateVM.phase, .available)
+    }
+
+    func testBuiltInCutAndPasteTriggerRestrictionsEndToEnd() async throws {
+        let suite = "com.bobclip.integration.cutpaste.\(UUID().uuidString)"
+        let pasteboardBackend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("Clipboard Seed".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: pasteboardBackend)
+        let stubCursor = StubCursorDetector(category: .iBeam)
+        let stubAX = StubAccessibilityInspector()
+        let stubKeyPoster = StubKeyEventPoster()
+        let stubBrowser = StubBrowserIntegration()
+        let grabEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: stubAX,
+            keyPoster: stubKeyPoster,
+            configuration: SelectionGrabEngine.Configuration(
+                pasteboardPollTimeout: 0.05,
+                pasteboardPollInterval: 0.005,
+                pasteboardRestoreDelay: 0.01
+            )
+        )
+
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            browserIntegration: stubBrowser,
+            cursorDetector: stubCursor,
+            selectionGrabber: grabEngine,
+            pasteboardBackend: pasteboardBackend,
+            appLanguage: .english
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+
+        // 1. Read-only webpage selection in Chrome with menu bar claiming Cut & Paste enabled:
+        //    Copy & Search appear; Cut & Paste (and Spelling) must NOT appear.
+        stubCursor.setCategory(.iBeam)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "Read-only paragraph",
+            axRole: "AXWebArea",
+            isEditable: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                canCut: true,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        let grabbedReadOnly = try await grabEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.Chrome", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let readOnlyCtx = try XCTUnwrap(grabbedReadOnly)
+        let readOnlyTitles = Set((await coordinator.buildPopupDescriptors(for: readOnlyCtx)).map(\.title))
+        XCTAssertTrue(readOnlyTitles.contains("Copy"))
+        XCTAssertTrue(readOnlyTitles.contains("Search"))
+        XCTAssertFalse(readOnlyTitles.contains("Cut"))
+        XCTAssertFalse(readOnlyTitles.contains("Paste"))
+        XCTAssertFalse(readOnlyTitles.contains("Spelling"))
+
+        // 2. Editable input selection with non-empty clipboard -> Copy, Cut, Paste all appear.
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "editable text",
+            axRole: "AXTextField",
+            isEditable: true,
+            capabilities: AccessibilityCapabilities(canCopy: true, canCut: false, canPaste: false)
+        ))
+        let grabbedEditable = try await grabEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.Chrome", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let editableCtx = try XCTUnwrap(grabbedEditable)
+        let editableWithClipboardTitles = Set((await coordinator.buildPopupDescriptors(for: editableCtx)).map(\.title))
+        XCTAssertTrue(editableWithClipboardTitles.isSuperset(of: ["Copy", "Cut", "Paste"]))
+
+        // 3. Editable input selection with completely empty clipboard -> Copy & Cut remain, Paste hides,
+        //    and underlying context.canPaste remains true for replacement extensions like Spelling.
+        await pasteboardBackend.writeItems([])
+        let editableEmptyClipboardTitles = Set((await coordinator.buildPopupDescriptors(for: editableCtx)).map(\.title))
+        XCTAssertTrue(editableEmptyClipboardTitles.isSuperset(of: ["Copy", "Cut"]))
+        XCTAssertFalse(editableEmptyClipboardTitles.contains("Paste"))
+        XCTAssertTrue(editableCtx.canPaste)
+
+        // 4. Empty-selection .hold / .addressBar / .manual on editable input:
+        //    - Empty clipboard -> no descriptors shown
+        //    - Non-text clipboard (e.g. PNG image) -> ONLY Paste shown
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXTextField",
+            isEditable: true,
+            isAddressBarFocused: true,
+            confirmedEmptySelection: true,
+            capabilities: AccessibilityCapabilities(canCopy: true, canCut: true, canPaste: true)
+        ))
+        for trigger in [TriggerKind.hold, .addressBar, .manual] {
+            let grabbedEmpty = try await grabEngine.grabSelection(
+                trigger: trigger,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.Chrome",
+                    isAddressBarFocused: trigger == .addressBar,
+                    cursorCategory: .iBeam
+                ),
+                cancellation: CancellationToken()
+            )
+            let emptyCtx = try XCTUnwrap(grabbedEmpty)
+            let emptyClipDescriptors = await coordinator.buildPopupDescriptors(for: emptyCtx)
+            XCTAssertTrue(emptyClipDescriptors.isEmpty, "Empty input + empty clipboard must produce no popup actions")
+        }
+
+        // Image-only clipboard (no text) and whitespace-only clipboard must NOT show built-in Paste.
+        await pasteboardBackend.writeItems([
+            PasteboardItemSnapshot(payloadsByType: ["public.png": Data([0x89, 0x50, 0x4E, 0x47])])
+        ])
+        for trigger in [TriggerKind.hold, .addressBar, .manual] {
+            let grabbedEmpty = try await grabEngine.grabSelection(
+                trigger: trigger,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.Chrome",
+                    isAddressBarFocused: trigger == .addressBar,
+                    cursorCategory: .iBeam
+                ),
+                cancellation: CancellationToken()
+            )
+            let emptyCtx = try XCTUnwrap(grabbedEmpty)
+            let titles = (await coordinator.buildPopupDescriptors(for: emptyCtx)).map(\.title)
+            XCTAssertTrue(titles.isEmpty, "Empty input on \(trigger.rawValue) with image-only clipboard must show no actions")
+        }
+
+        await pasteboardBackend.writeItems([
+            PasteboardItemSnapshot(payloadsByType: [
+                PasteboardController.plainTextType: Data("   \n\t ".utf8)
+            ])
+        ])
+        let whitespaceClipGrab = try await grabEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.Chrome", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let whitespaceClipCtx = try XCTUnwrap(whitespaceClipGrab)
+        let whitespaceClipTitles = (await coordinator.buildPopupDescriptors(for: whitespaceClipCtx)).map(\.title)
+        XCTAssertTrue(whitespaceClipTitles.isEmpty, "Empty input with whitespace-only clipboard must show no actions")
+
+        // Visible clipboard text -> shows ONLY built-in Paste across empty-selection triggers
+        // (even if a third-party extension declares `requirements: [paste]`).
+        _ = try await coordinator.installSnippet("""
+        // #popclip
+        // name: ThirdPartyPasteOnly
+        // identifier: com.bobclip.test.thirdpartypasteonly
+        // requirements: [paste]
+        return "custom";
+        """)
+        await pasteboardBackend.writeItems([
+            PasteboardItemSnapshot(payloadsByType: [
+                PasteboardController.plainTextType: Data("Clipboard Text".utf8)
+            ])
+        ])
+        for trigger in [TriggerKind.hold, .addressBar, .manual] {
+            let grabbedEmpty = try await grabEngine.grabSelection(
+                trigger: trigger,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.Chrome",
+                    isAddressBarFocused: trigger == .addressBar,
+                    cursorCategory: .iBeam
+                ),
+                cancellation: CancellationToken()
+            )
+            let emptyCtx = try XCTUnwrap(grabbedEmpty)
+            let titles = (await coordinator.buildPopupDescriptors(for: emptyCtx)).map(\.title)
+            XCTAssertEqual(titles, ["Paste"], "Empty input on \(trigger.rawValue) with visible text clipboard must show ONLY built-in Paste")
+        }
+
+        // 5. Empty-selection .hold on read-only webpage -> grabSelection returns nil
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXWebArea",
+            isEditable: false,
+            confirmedEmptySelection: true,
+            capabilities: AccessibilityCapabilities(canCopy: true, canCut: true, canPaste: true)
+        ))
+        let readOnlyHold = try await grabEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.Chrome", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(readOnlyHold)
+
+        // 6. Terminal: selected text suppresses Cut & Paste; empty .hold shows Paste only
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "ls -la",
+            axRole: "AXTextArea",
+            isEditable: true,
+            capabilities: AccessibilityCapabilities(canCopy: true, canCut: false, canPaste: true)
+        ))
+        let grabbedTermSel = try await grabEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: [.accessibility],
+            environment: EnvironmentContext(bundleIdentifier: "com.apple.Terminal", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let terminalSelCtx = try XCTUnwrap(grabbedTermSel)
+        let termSelTitles = Set((await coordinator.buildPopupDescriptors(for: terminalSelCtx)).map(\.title))
+        XCTAssertTrue(termSelTitles.contains("Copy"))
+        XCTAssertFalse(termSelTitles.contains("Cut"))
+        XCTAssertFalse(termSelTitles.contains("Paste"))
+
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXTextArea",
+            isEditable: false,
+            confirmedEmptySelection: true,
+            capabilities: AccessibilityCapabilities(canCopy: false, canCut: false, canPaste: true)
+        ))
+        let grabbedTermHold = try await grabEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: [.accessibility],
+            environment: EnvironmentContext(bundleIdentifier: "com.mitchellh.ghostty", cursorCategory: .arrow),
+            cancellation: CancellationToken()
+        )
+        let terminalHoldCtx = try XCTUnwrap(grabbedTermHold)
+        let termHoldTitles = (await coordinator.buildPopupDescriptors(for: terminalHoldCtx)).map(\.title)
+        XCTAssertEqual(termHoldTitles, ["Paste"])
+
+        // 7. Non-AX code editor (JetBrains): I-Beam selection shows Copy/Cut/Paste; empty .hold shows Paste only
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "func demo()",
+            axRole: "AXGroup",
+            isEditable: false,
+            capabilities: AccessibilityCapabilities(canCopy: true, canCut: true, canPaste: true)
+        ))
+        let grabbedJBSel = try await grabEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: [.accessibility],
+            environment: EnvironmentContext(bundleIdentifier: "com.jetbrains.intellij", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let jbSelCtx = try XCTUnwrap(grabbedJBSel)
+        let jbSelTitles = Set((await coordinator.buildPopupDescriptors(for: jbSelCtx)).map(\.title))
+        XCTAssertTrue(jbSelTitles.isSuperset(of: ["Copy", "Cut", "Paste"]))
+
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXGroup",
+            isEditable: false,
+            confirmedEmptySelection: true,
+            capabilities: AccessibilityCapabilities(canCopy: true, canCut: true, canPaste: true)
+        ))
+        let grabbedJBHold = try await grabEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: [.accessibility],
+            environment: EnvironmentContext(bundleIdentifier: "dev.zed.zed", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let jbHoldCtx = try XCTUnwrap(grabbedJBHold)
+        let jbHoldTitles = (await coordinator.buildPopupDescriptors(for: jbHoldCtx)).map(\.title)
+        XCTAssertEqual(jbHoldTitles, ["Paste"])
+
+        await coordinator.stop()
+    }
+
+    func testHoldAndShiftClickWithoutSelectionNeverShowCopyOrCutInCodeEditorEndToEnd() async throws {
+        let suite = "com.bobclip.integration.holdshift.\(UUID().uuidString)"
+        let pasteboardBackend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("Existing Clipboard".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: pasteboardBackend)
+        let stubCursor = StubCursorDetector(category: .iBeam)
+        let stubAX = StubAccessibilityInspector()
+        let stubKeyPoster = StubKeyEventPoster()
+        let stubBrowser = StubBrowserIntegration()
+
+        // Simulate Antigravity / VS Code `emptySelectionClipboard`: if BobClip ever synthesizes
+        // Edit->Copy or Cmd+C when nothing is selected, the editor copies the whole line (or "\n").
+        stubAX.setOnTriggerEditCopy {
+            await pasteboardBackend.simulateCopy(text: "\n")
+            return true
+        }
+        stubKeyPoster.setOnPostCopy {
+            await pasteboardBackend.simulateCopy(text: "    let accidentalLineCopy = true\n")
+            return true
+        }
+
+        let grabEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: stubAX,
+            keyPoster: stubKeyPoster,
+            configuration: SelectionGrabEngine.Configuration(
+                pasteboardPollTimeout: 0.05,
+                pasteboardPollInterval: 0.005,
+                pasteboardRestoreDelay: 0.01
+            )
+        )
+
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            browserIntegration: stubBrowser,
+            cursorDetector: stubCursor,
+            selectionGrabber: grabEngine,
+            pasteboardBackend: pasteboardBackend,
+            appLanguage: .english
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+
+        // 1. `.hold` in Antigravity code editor with NO selection (even when confirmedEmptySelection == false):
+        //    must NEVER copy the current line and must show ONLY Paste (never Copy or Cut).
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXTextArea",
+            isEditable: true,
+            confirmedEmptySelection: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                canCut: true,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        let grabbedHold = try await grabEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let holdCtx = try XCTUnwrap(grabbedHold)
+        let holdTitles = (await coordinator.buildPopupDescriptors(for: holdCtx)).map(\.title)
+        XCTAssertEqual(holdTitles, ["Paste"], "Hold without selection in Antigravity must show only Paste, never Copy or Cut")
+
+        // 2. `.hold` with empty clipboard -> no popup actions at all.
+        await pasteboardBackend.writeItems([])
+        let holdEmptyClipTitles = (await coordinator.buildPopupDescriptors(for: holdCtx)).map(\.title)
+        XCTAssertTrue(holdEmptyClipTitles.isEmpty)
+
+        // Restore non-empty clipboard for subsequent checks.
+        await pasteboardBackend.writeItems([
+            PasteboardItemSnapshot(payloadsByType: [
+                PasteboardController.plainTextType: Data("Existing Clipboard".utf8)
+            ])
+        ])
+
+        // 3. `.shiftClick` in Antigravity code editor with NO selection (confirmedEmptySelection == true):
+        //    must return nil (never copy the current line, never show Copy/Cut/Paste).
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXTextArea",
+            isEditable: true,
+            confirmedEmptySelection: true,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                canCut: true,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        let grabbedShiftEmpty = try await grabEngine.grabSelection(
+            trigger: .shiftClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(grabbedShiftEmpty, "Shift+Click without selection in Antigravity must not pop up")
+
+        // 4. `.hold` on read-only Antigravity chat pane with NO selection -> returns nil even though Edit->Copy is enabled.
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXWebArea",
+            isEditable: false,
+            confirmedEmptySelection: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                canCut: true,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        let grabbedReadOnlyHold = try await grabEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(grabbedReadOnlyHold, "Hold without selection on read-only Antigravity pane must not pop up")
+
+        // 5. Real `.shiftClick` selection in Antigravity editor -> shows Copy, Cut, Paste.
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "real selection",
+            axRole: "AXTextArea",
+            isEditable: true,
+            confirmedEmptySelection: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                canCut: true,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        let grabbedShiftReal = try await grabEngine.grabSelection(
+            trigger: .shiftClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let shiftRealCtx = try XCTUnwrap(grabbedShiftReal)
+        let shiftRealTitles = Set((await coordinator.buildPopupDescriptors(for: shiftRealCtx)).map(\.title))
+        XCTAssertTrue(shiftRealTitles.isSuperset(of: ["Copy", "Cut", "Paste"]))
+
+        await coordinator.stop()
+    }
+
+    func testMultiClickWithoutSelectionNeverShowsCopyOrSearchEndToEnd() async throws {
+        let suite = "com.bobclip.integration.multiclick.empty.\(UUID().uuidString)"
+        let pasteboardBackend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("Original Clip".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: pasteboardBackend)
+        let stubCursor = StubCursorDetector(category: .iBeam)
+        let stubAX = StubAccessibilityInspector()
+        let stubKeyPoster = StubKeyEventPoster()
+        let stubBrowser = StubBrowserIntegration()
+
+        stubAX.setOnTriggerEditCopy {
+            await pasteboardBackend.simulateCopy(text: "UnexpectedFallbackText")
+            return true
+        }
+        stubKeyPoster.setOnPostCopy {
+            await pasteboardBackend.simulateCopy(text: "UnexpectedFallbackText")
+            return true
+        }
+
+        let grabEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: stubAX,
+            keyPoster: stubKeyPoster,
+            configuration: SelectionGrabEngine.Configuration(
+                pasteboardPollTimeout: 0.05,
+                pasteboardPollInterval: 0.005,
+                pasteboardRestoreDelay: 0.01
+            )
+        )
+
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            browserIntegration: stubBrowser,
+            cursorDetector: stubCursor,
+            selectionGrabber: grabEngine,
+            pasteboardBackend: pasteboardBackend,
+            appLanguage: .english
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+
+        // 1. Double-click on read-only webview/chat area with confirmed empty selection -> nil (never Copy/Search)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXWebArea",
+            isEditable: false,
+            confirmedEmptySelection: true,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        let confirmedEmptyMulti = try await grabEngine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.Chrome",
+                cursorCategory: .iBeam,
+                mouseLocation: ScreenPoint(x: 400, y: 300),
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(confirmedEmptyMulti)
+
+        // 2. Double-click with non-text cursor (.arrow) over sidebar/card/tab with no AX selection -> nil
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            axRole: "AXGroup",
+            isEditable: false,
+            confirmedEmptySelection: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        let arrowMulti = try await grabEngine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.Chrome",
+                cursorCategory: .arrow,
+                mouseLocation: ScreenPoint(x: 120, y: 500),
+                initialCursorCategory: .arrow,
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(arrowMulti)
+
+        // 3. Double-click far away from a stale read-only selection in shared AXWebArea -> nil
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: "PreviouslySelected",
+            selectionBounds: ScreenRect(x: 150, y: 700, width: 120, height: 20),
+            axRole: "AXWebArea",
+            isEditable: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: true
+            )
+        ))
+        let staleMulti = try await grabEngine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .iBeam,
+                mouseLocation: ScreenPoint(x: 820, y: 200),
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(staleMulti)
+
+        // 4. Legitimate double-click directly on the selected word -> shows Copy & Search (no Cut/Paste)
+        let realMulti = try await grabEngine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .iBeam,
+                mouseLocation: ScreenPoint(x: 200, y: 710),
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        let realCtx = try XCTUnwrap(realMulti)
+        let titles = Set((await coordinator.buildPopupDescriptors(for: realCtx)).map(\.title))
+        XCTAssertTrue(titles.isSuperset(of: ["Copy", "Search"]))
+        XCTAssertFalse(titles.contains("Cut"))
+        XCTAssertFalse(titles.contains("Paste"))
+
+        await coordinator.stop()
+    }
+
+    func testSpellingSubmenuRendersTextCandidatesWithoutDuplicateIconsEndToEnd() async throws {
+        struct StubSpellChecker: SpellChecking {
+            let results: [String: SpellCheckResult]
+
+            func preferredLanguages() async -> [String] { ["en"] }
+
+            func checkFirstMisspelling(in text: String, language: String) async -> SpellCheckResult? {
+                results[language]
+            }
+
+            func localizedLanguageName(for languageCode: String) -> String {
+                languageCode == "fr" ? "French" : "English"
+            }
+        }
+
+        let suite = "com.bobclip.integration.spelling.ui.\(UUID().uuidString)"
+        let pasteboardBackend = InMemoryPasteboardBackend()
+        let pasteboard = PasteboardController(backend: pasteboardBackend)
+        let spellStub = StubSpellChecker(results: [
+            "en": SpellCheckResult(
+                word: "spel",
+                location: 0,
+                length: 4,
+                language: "en",
+                guesses: ["spell", "spiel", "spelt"]
+            ),
+            "fr": SpellCheckResult(
+                word: "spel",
+                location: 0,
+                length: 4,
+                language: "fr",
+                guesses: ["sepel"]
+            )
+        ])
+        let executor = ActionExecutor(
+            systemServices: RuntimeSystemServices(
+                spellChecker: spellStub,
+                pasteboard: pasteboard
+            )
+        )
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            pasteboardBackend: pasteboardBackend,
+            actionExecutor: executor,
+            appLanguage: .simplifiedChinese
+        )
+        defer {
+            userDefaults.removePersistentDomain(forName: suite)
+            BobClipL10n.shared.setLanguage(.system)
+        }
+
+        await coordinator.start()
+
+        let ctx = SelectionContext(
+            text: "spel",
+            trigger: .drag,
+            grabStrategy: .accessibility,
+            canCopy: true,
+            canCut: true,
+            canPaste: true
+        )
+
+        // 1. Single-language Spelling submenu: parent has abc dotted-underline icon; children are text-only words with icon == nil
+        let descriptors = await coordinator.buildPopupDescriptors(for: ctx)
+        let spellingFolder = try XCTUnwrap(descriptors.first { $0.kind == .folder && $0.title == "拼写" })
+        XCTAssertEqual(spellingFolder.icon, .symbol(name: "textformat.abc.dottedunderline"))
+        XCTAssertEqual(spellingFolder.children.map(\.title), ["spell", "spiel", "spelt"])
+        for child in spellingFolder.children {
+            XCTAssertNil(child.icon, "Spelling suggestion '\(child.title)' must not inherit Spelling icon")
+            XCTAssertEqual(child.presentation, .textOnly)
+            XCTAssertTrue(child.showAsText)
+            XCTAssertTrue(child.isEnabled)
+        }
+
+        let submenuPlan = PopupLayoutEngine.layout(
+            items: spellingFolder.children,
+            configuration: PopupLayoutConfiguration(globalPresentation: .iconOnly),
+            isSubmenu: true,
+            folderTitle: spellingFolder.title
+        )
+        let wordSlots = submenuPlan.pages.flatMap(\.allSlots).filter {
+            if case .action = $0.kind { return true }
+            return false
+        }
+        XCTAssertEqual(wordSlots.count, 3)
+        XCTAssertTrue(wordSlots.allSatisfy { $0.resolvedPresentation == .textOnly })
+
+        // 2. Dual-language Spelling submenu: separator maps to .separator and headings map to disabled non-selectable text labels
+        try await coordinator.persistenceStore.saveOptionValues(
+            ["language1": .string("en"), "language2": .string("fr")],
+            extensionIdentifier: BuiltInExtensionsCatalog.spellingIdentifier
+        )
+        let dualDescriptors = await coordinator.buildPopupDescriptors(for: ctx)
+        let dualFolder = try XCTUnwrap(dualDescriptors.first { $0.kind == .folder && $0.title == "拼写" })
+        let headings = dualFolder.children.filter { $0.kind == .action && !$0.isEnabled }
+        let separators = dualFolder.children.filter { $0.kind == .separator }
+        let guesses = dualFolder.children.filter { $0.kind == .action && $0.isEnabled }
+        XCTAssertEqual(headings.map(\.title), ["English", "French"])
+        XCTAssertTrue(headings.allSatisfy { $0.icon == nil && $0.presentation == .textOnly })
+        XCTAssertEqual(separators.count, 1)
+        XCTAssertEqual(guesses.map(\.title), ["spell", "spiel", "spelt", "sepel"])
+
+        let dualPlan = PopupLayoutEngine.layout(
+            items: dualFolder.children,
+            configuration: PopupLayoutConfiguration(),
+            isSubmenu: true,
+            folderTitle: dualFolder.title
+        )
+        let selectableTitles = dualPlan.pages.flatMap(\.selectableSlots).compactMap { $0.kind.itemDescriptor?.title }
+        XCTAssertEqual(selectableTitles, ["spell", "spiel", "spelt", "sepel"])
+
+        await coordinator.stop()
     }
 
     private func waitUntil(

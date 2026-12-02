@@ -111,11 +111,11 @@ public enum RequirementSpec: Codable, Sendable, Equatable, Hashable {
     private static func matchesKeyword(_ keyword: RequirementKeyword, context: SelectionContext) -> Bool {
         switch keyword {
         case .text:
-            return !context.stats.isWhitespaceOnly
+            return context.hasVisibleText && !context.stats.isWhitespaceOnly
         case .copy:
-            return context.canCopy
+            return context.canCopy && context.hasVisibleText
         case .cut:
-            return context.canCut
+            return context.canCut && context.hasVisibleText
         case .paste:
             return context.canPaste
         case .formatting:

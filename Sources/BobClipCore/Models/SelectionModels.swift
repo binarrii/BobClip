@@ -243,9 +243,10 @@ public struct TextStats: Codable, Sendable, Equatable, Hashable {
 
     public init(text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let whitespaceOnly = !SelectionContext.containsVisibleText(text)
         self.characterCount = text.count
-        self.trimmedCharacterCount = trimmed.count
-        self.isWhitespaceOnly = trimmed.isEmpty
+        self.trimmedCharacterCount = whitespaceOnly ? 0 : trimmed.count
+        self.isWhitespaceOnly = whitespaceOnly
         self.containsNewlines = text.contains(where: \.isNewline)
 
         if text.isEmpty {
@@ -279,6 +280,7 @@ public struct EnvironmentContext: Codable, Sendable, Equatable, Hashable {
     public var mouseLocation: ScreenPoint?
     public var mouseDownLocation: ScreenPoint?
     public var initialCursorCategory: CursorCategory?
+    public var clickCount: Int?
 
     public init(
         bundleIdentifier: String? = nil,
@@ -295,7 +297,8 @@ public struct EnvironmentContext: Codable, Sendable, Equatable, Hashable {
         modifiers: ModifierFlags = [],
         mouseLocation: ScreenPoint? = nil,
         mouseDownLocation: ScreenPoint? = nil,
-        initialCursorCategory: CursorCategory? = nil
+        initialCursorCategory: CursorCategory? = nil,
+        clickCount: Int? = nil
     ) {
         self.bundleIdentifier = bundleIdentifier
         self.appName = appName
@@ -312,6 +315,7 @@ public struct EnvironmentContext: Codable, Sendable, Equatable, Hashable {
         self.mouseLocation = mouseLocation
         self.mouseDownLocation = mouseDownLocation
         self.initialCursorCategory = initialCursorCategory
+        self.clickCount = clickCount
     }
 }
 
@@ -376,5 +380,35 @@ public struct SelectionContext: Codable, Sendable, Equatable, Hashable, Identifi
 
     public var isEditable: Bool {
         environment.isEditableField || canCut || canPaste
+    }
+}
+
+public extension SelectionContext {
+    /// Scalar set of zero-width format characters and `U+FFFC` (`NSAttachmentCharacter`)
+    /// that carry no visible selectable text.
+    static let invisibleOrAttachmentScalars: Set<Unicode.Scalar> = [
+        "\u{00AD}", "\u{200B}", "\u{200C}", "\u{200D}",
+        "\u{200E}", "\u{200F}", "\u{2060}", "\u{FEFF}", "\u{FFFC}"
+    ]
+
+    /// Unified definition of "has text" (for both selected text and clipboard text):
+    /// returns `true` iff `string` contains at least one visible, non-whitespace,
+    /// non-control, non-attachment Unicode scalar.
+    static func containsVisibleText(_ string: String) -> Bool {
+        for scalar in string.unicodeScalars {
+            if scalar.properties.isWhitespace
+                || CharacterSet.whitespacesAndNewlines.contains(scalar)
+                || CharacterSet.controlCharacters.contains(scalar)
+                || invisibleOrAttachmentScalars.contains(scalar) {
+                continue
+            }
+            return true
+        }
+        return false
+    }
+
+    /// True when `self.text` contains at least one visible, non-whitespace character.
+    var hasVisibleText: Bool {
+        Self.containsVisibleText(text)
     }
 }

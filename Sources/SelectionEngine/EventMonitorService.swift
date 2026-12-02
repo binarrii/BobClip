@@ -305,8 +305,9 @@ public final class SelectionGestureDetector: Sendable {
                 let upWindowBounds = windowBounds ?? state.latestWindowBounds
                 let upWindowNumber = windowNumber ?? state.latestWindowNumber
 
-                // If click-and-hold already fired while mouse was down, don't emit a second trigger on release.
-                if state.holdFired {
+                // If click-and-hold already fired while mouse was down, suppress a stationary release,
+                // but still allow a subsequent drag (>= minimumDragDistance) to emit `.drag`.
+                if state.holdFired && !(state.sawDrag && maxDistance >= config.minimumDragDistance) {
                     return GestureProcessOutput(cancelledHoldGeneration: cancelledGen)
                 }
 

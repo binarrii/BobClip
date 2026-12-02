@@ -176,6 +176,11 @@ public final class ActionExecutor: ActionExecuting, Sendable {
             )
         }
 
+        // Unified selected-text rule: all third-party extensions require visible selected text.
+        guard context.hasVisibleText else {
+            return []
+        }
+
         let effectiveFiles = !files.isEmpty ? files : (registeredFilesByExtension.withLock { $0[package.id] } ?? [])
 
         var resolved: [ActionDefinition] = []

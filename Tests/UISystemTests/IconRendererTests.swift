@@ -236,4 +236,47 @@ final class IconRendererTests: XCTestCase {
         XCTAssertNotNil(enabledResult)
         XCTAssertEqual(enabledResult?.imageData.prefix(8), Self.pngHeader)
     }
+
+    func testSpellingLatinABCIconRendersTemplatePNGWithDottedUnderlineDistinctFromPlainABC() async throws {
+        let renderer = IconRenderer()
+        let dotted = try await renderer.renderIcon(
+            .symbol(name: "textformat.abc.dottedunderline"),
+            targetSize: ScreenSize(width: 24, height: 24),
+            scaleFactor: 2.0
+        )
+        let plain = try await renderer.renderIcon(
+            .symbol(name: "textformat.abc"),
+            targetSize: ScreenSize(width: 24, height: 24),
+            scaleFactor: 2.0
+        )
+
+        let dottedIcon = try XCTUnwrap(dotted)
+        let plainIcon = try XCTUnwrap(plain)
+        XCTAssertTrue(dottedIcon.isTemplate)
+        XCTAssertTrue(plainIcon.isTemplate)
+        XCTAssertEqual(dottedIcon.imageData.prefix(8), Self.pngHeader)
+        XCTAssertEqual(plainIcon.imageData.prefix(8), Self.pngHeader)
+        XCTAssertTrue(hasVisiblePixels(pngData: dottedIcon.imageData))
+        XCTAssertTrue(hasVisiblePixels(pngData: plainIcon.imageData))
+        XCTAssertNotEqual(
+            dottedIcon.imageData,
+            plainIcon.imageData,
+            "Dotted-underline abc icon must visually differ from plain abc icon"
+        )
+        XCTAssertTrue(IconRenderer.isCustomRenderedSymbol("textformat.abc.dottedunderline"))
+        XCTAssertTrue(IconRenderer.isCustomRenderedSymbol("textformat.abc"))
+        XCTAssertFalse(IconRenderer.isCustomRenderedSymbol("magnifyingglass"))
+
+        let spellingItem = LayoutItemModel(
+            kind: .action,
+            canonical: "app.bobclip.builtin.spelling",
+            sortKey: 8
+        )
+        let renderedSettingsIcon = await MainActor.run {
+            let vm = SettingsViewModel()
+            return vm.renderImmediateItemIcon(for: spellingItem, pointSize: 16)
+        }
+        let unwrappedSettingsIcon = try XCTUnwrap(renderedSettingsIcon)
+        XCTAssertTrue(unwrappedSettingsIcon.isTemplate)
+    }
 }

@@ -142,7 +142,7 @@ public enum ContentIntelligence: Sendable {
             if character.isNewline { count += 1 }
         }
         let containsNewlines = lineCount > 1
-        let isWhitespaceOnly = boundedStats.isWhitespaceOnly && text.allSatisfy(\.isWhitespace)
+        let isWhitespaceOnly = boundedStats.isWhitespaceOnly && !SelectionContext.containsVisibleText(text)
 
         return TextStats(
             characterCount: text.count,

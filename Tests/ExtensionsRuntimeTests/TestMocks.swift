@@ -309,13 +309,32 @@ final class MockSharePresenter: SharePresenting, @unchecked Sendable {
 final class MockPasteboardController: PasteboardControlling, @unchecked Sendable {
     private struct State {
         var text: String?
+        var hasNonTextItems: Bool = false
         var changeCount: Int = 1
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(initialText: String? = nil) {
-        state.withLock { $0.text = initialText }
+    init(initialText: String? = nil, hasNonTextItems: Bool = false) {
+        state.withLock {
+            $0.text = initialText
+            $0.hasNonTextItems = hasNonTextItems
+        }
+    }
+
+    func setHasNonTextItems(_ value: Bool) {
+        state.withLock {
+            $0.hasNonTextItems = value
+            $0.changeCount += 1
+        }
+    }
+
+    func clear() {
+        state.withLock {
+            $0.text = nil
+            $0.hasNonTextItems = false
+            $0.changeCount += 1
+        }
     }
 
     func snapshot() async -> PasteboardSnapshot { PasteboardSnapshot() }
@@ -329,4 +348,6 @@ final class MockPasteboardController: PasteboardControlling, @unchecked Sendable
         }
     }
     func changeCount() async -> Int { state.withLock { $0.changeCount } }
+    func hasContent() async -> Bool { state.withLock { $0.text != nil || $0.hasNonTextItems } }
+    func hasVisibleText() async -> Bool { state.withLock { $0.text.map(SelectionContext.containsVisibleText) ?? false } }
 }

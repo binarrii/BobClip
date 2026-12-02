@@ -472,22 +472,9 @@ public final class PopupPanelController: NSObject {
     }
 
     private func handleSlotHover(_ slot: PopupRenderedSlot, entered: Bool) {
+        _ = slot
+        _ = entered
         hoverTask?.cancel()
-        guard entered else { return }
-        guard case .folder(let folder) = slot.kind else { return }
-
-        let dwellNanos = UInt64(max(0.05, folderHoverDwellDuration) * 1_000_000_000)
-        hoverTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: dwellNanos)
-            guard !Task.isCancelled, let self else { return }
-            guard var state = self.navigationState else { return }
-            if state.pushFolder(id: folder.id) {
-                self.navigationState = state
-                self.populateImmediateIconsForCurrentPage()
-                self.rebuildContentAndPosition(preferredPosition: self.activePosition)
-                self.prefetchCurrentPageIcons()
-            }
-        }
     }
 
     // MARK: - Event Monitoring
@@ -1039,12 +1026,14 @@ private final class PopupSlotView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard slot.isSelectable else { return }
         isHovered = true
         refreshAppearance()
         onHover(true)
     }
 
     override func mouseExited(with event: NSEvent) {
+        guard slot.isSelectable else { return }
         isHovered = false
         refreshAppearance()
         onHover(false)
@@ -1065,6 +1054,7 @@ private final class PopupSlotView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard slot.isSelectable else { return }
         if bounds.contains(convert(event.locationInWindow, from: nil)) {
             onClick()
         }
@@ -1102,8 +1092,11 @@ private final class PopupSlotView: NSView {
         imageView.contentTintColor = tint
         imageView.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = NSFont.systemFont(ofSize: metrics.fontSize, weight: .medium)
-        titleLabel.textColor = tint
+        let isDisabledHeading = slot.kind.itemDescriptor?.isEnabled == false
+        titleLabel.font = isDisabledHeading
+            ? NSFont.systemFont(ofSize: max(10, metrics.fontSize - 1), weight: .semibold)
+            : NSFont.systemFont(ofSize: metrics.fontSize, weight: .medium)
+        titleLabel.textColor = isDisabledHeading ? palette.secondaryForegroundColor : tint
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 

@@ -290,6 +290,11 @@ public final class PolicyPipeline: PolicyEvaluating, Sendable {
         for context: SelectionContext,
         optionValuesByCanonical: [String: [String: OptionValueModel]] = [:]
     ) -> Bool {
+        // 0. Unified selected-text rule: only built-in Paste may appear without visible selected text.
+        if !context.hasVisibleText && action.extensionIdentifier != "app.bobclip.builtin.paste" {
+            return false
+        }
+
         // 1. Per-action app inclusion / exclusion lists
         let bundleId = context.environment.bundleIdentifier
         if !action.includedApps.isEmpty {

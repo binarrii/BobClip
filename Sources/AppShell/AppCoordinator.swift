@@ -715,6 +715,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             location: event.location,
             mouseDownLocation: event.startLocation,
             initialCursorCategory: event.initialCursorCategory,
+            clickCount: event.clickCount,
             bundleIdentifierOverride: event.bundleIdentifier,
             modifiersOverride: event.modifiers,
             isAddressBarTrigger: event.kind == .addressBar
@@ -898,7 +899,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         var descriptors: [PopupBarItemDescriptor] = []
 
         // 1. Inception snippet detection: offer one-click inline install when selected text is an extension snippet.
-        if let inceptionMatch = ExtensionParser.detectInceptionSnippet(in: context.text) {
+        if context.hasVisibleText, let inceptionMatch = ExtensionParser.detectInceptionSnippet(in: context.text) {
             let id = UUID()
             activeInceptionMatchesByDescriptorID[id] = inceptionMatch
             let localizedPkgName = BobClipL10n.resolveLocalizedName(
@@ -966,6 +967,11 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             ]
 
         case .action:
+            if !context.hasVisibleText,
+               item.canonical != BuiltInExtensionsCatalog.pasteIdentifier,
+               item.canonical != "\(BuiltInExtensionsCatalog.pasteIdentifier).action" {
+                return []
+            }
             guard let package = resolvePackage(forCanonical: item.canonical) else {
                 return []
             }
@@ -997,12 +1003,31 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
                 if action.isSubmenu {
                     let subChildren = action.submenuItems.map { subAction -> PopupBarItemDescriptor in
                         let subID = UUID()
+                        if subAction.isSeparator {
+                            return PopupBarItemDescriptor(
+                                id: subID,
+                                layoutItemId: item.id,
+                                kind: .separator,
+                                title: ""
+                            )
+                        }
+                        if subAction.isHeading {
+                            return PopupBarItemDescriptor(
+                                id: subID,
+                                layoutItemId: item.id,
+                                kind: .action,
+                                title: subAction.title,
+                                icon: nil,
+                                presentation: .textOnly,
+                                showAsText: true,
+                                isEnabled: false
+                            )
+                        }
                         activeActionsByDescriptorID[subID] = (subAction, mergedOptions)
-                        return descriptor(
+                        return submenuChildDescriptor(
                             id: subID,
                             layoutItem: item,
                             action: subAction,
-                            defaultIcon: subAction.icon ?? package.icon,
                             iconContext: iconContext
                         )
                     }
@@ -1083,6 +1108,39 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             colorHex: layoutItem.options["colorHex"]?.stringValue,
             presentation: layoutItem.presentation,
             showAsText: action.showAsText
+        )
+    }
+
+    private func submenuChildDescriptor(
+        id: UUID,
+        layoutItem: LayoutItemModel,
+        action: ActionDefinition,
+        iconContext: PopupPackageIconContext? = nil
+    ) -> PopupBarItemDescriptor {
+        let shiftAlt = action.metadata[ActionDefinition.shiftTitleMetadataKey]
+        let optionAlt = action.metadata[ActionDefinition.optionTitleMetadataKey]
+        let alternateTitle = shiftAlt ?? optionAlt
+        let badge: String? = shiftAlt != nil ? "⇧" : (optionAlt != nil ? "⌥" : nil)
+        let localizedActionTitle = BobClipL10n.resolveLocalizedName(
+            defaultName: action.title,
+            localizedNames: action.localizedTitles
+        )
+        let childIcon = action.icon
+        let presentation: PresentationMode = childIcon == nil
+            ? .textOnly
+            : (action.showAsText ? .iconAndText : layoutItem.presentation)
+        return PopupBarItemDescriptor(
+            id: id,
+            layoutItemId: layoutItem.id,
+            kind: .action,
+            title: localizedActionTitle,
+            alternateTitle: alternateTitle,
+            modifierBadge: badge,
+            icon: childIcon,
+            iconContext: iconContext,
+            colorHex: layoutItem.options["colorHex"]?.stringValue,
+            presentation: presentation,
+            showAsText: action.showAsText || childIcon == nil
         )
     }
 
@@ -1917,6 +1975,7 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
         location: ScreenPoint?,
         mouseDownLocation: ScreenPoint? = nil,
         initialCursorCategory: CursorCategory? = nil,
+        clickCount: Int? = nil,
         bundleIdentifierOverride: String? = nil,
         modifiersOverride: ModifierFlags? = nil,
         isAddressBarTrigger: Bool = false
@@ -1959,7 +2018,8 @@ public final class AppCoordinator: NSObject, ActionHostProviding, RichPasteboard
             modifiers: modifiers,
             mouseLocation: location ?? ScreenPoint(NSEvent.mouseLocation),
             mouseDownLocation: mouseDownLocation,
-            initialCursorCategory: initialCursorCategory
+            initialCursorCategory: initialCursorCategory,
+            clickCount: clickCount
         )
     }
 

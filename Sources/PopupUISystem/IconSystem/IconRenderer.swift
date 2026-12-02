@@ -1,6 +1,7 @@
 import AppKit
 import BobClipCore
 import CoreGraphics
+import CoreText
 import Foundation
 import os
 
@@ -702,6 +703,17 @@ public final class IconRenderer: IconRendering, Sendable {
         }
     }
 
+    /// Returns `true` for symbol names rendered via custom locale-independent vector glyphs
+    /// (e.g. Latin `"abc"` spelling symbols that macOS SF Symbols would otherwise localize to `"甲乙丙"`).
+    public static func isCustomRenderedSymbol(_ name: String) -> Bool {
+        switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "textformat.abc.dottedunderline", "abc.dottedunderline", "textformat.abc", "abc":
+            return true
+        default:
+            return false
+        }
+    }
+
     private func drawSymbol(
         name: String,
         isFilled: Bool,
@@ -709,6 +721,16 @@ public final class IconRenderer: IconRendering, Sendable {
         preserveColor: Bool,
         in rect: CGRect
     ) throws {
+        let normalizedSymbol = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalizedSymbol == "textformat.abc.dottedunderline" || normalizedSymbol == "abc.dottedunderline" {
+            drawLatinABCIcon(withDottedUnderline: true, color: color, in: rect)
+            return
+        }
+        if normalizedSymbol == "textformat.abc" || normalizedSymbol == "abc" {
+            drawLatinABCIcon(withDottedUnderline: false, color: color, in: rect)
+            return
+        }
+
         let candidateName = isFilled && !name.hasSuffix(".fill") ? "\(name).fill" : name
         guard let baseSymbol = NSImage(systemSymbolName: candidateName, accessibilityDescription: nil)
             ?? NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
@@ -728,6 +750,79 @@ public final class IconRenderer: IconRendering, Sendable {
         } else {
             let tinted = Self.tintedImage(configured, color: color)
             tinted.draw(in: fittedRect)
+        }
+    }
+
+    /// Renders crisp, locale-independent Latin `"abc"` (with optional 5-dot spelling underline)
+    /// so macOS Chinese/CJK locales never substitute `"甲乙丙"` for SF Symbols `textformat.abc*`.
+    private func drawLatinABCIcon(
+        withDottedUnderline: Bool,
+        color: NSColor,
+        in rect: CGRect
+    ) {
+        guard let cg = NSGraphicsContext.current?.cgContext else { return }
+        let minDim = min(rect.width, rect.height)
+        var fontSize = max(7.0, minDim * (withDottedUnderline ? 0.58 : 0.64))
+
+        func makeLine(size: CGFloat) -> (line: CTLine, bounds: CGRect) {
+            let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: color,
+                .kern: -size * 0.025
+            ]
+            let attrStr = NSAttributedString(string: "abc", attributes: attrs)
+            let line = CTLineCreateWithAttributedString(attrStr)
+            let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+            return (line, bounds)
+        }
+
+        var (line, glyphBounds) = makeLine(size: fontSize)
+        let maxTextWidth = rect.width * 0.90
+        if glyphBounds.width > maxTextWidth, glyphBounds.width > 0 {
+            fontSize *= maxTextWidth / glyphBounds.width
+            (line, glyphBounds) = makeLine(size: fontSize)
+        }
+
+        cg.saveGState()
+        defer { cg.restoreGState() }
+        cg.textMatrix = .identity
+
+        if withDottedUnderline {
+            let dotDiameter = max(1.4, minDim * 0.095)
+            let gap = max(1.5, minDim * 0.11)
+            let totalHeight = glyphBounds.height + gap + dotDiameter
+            let bottomY = rect.midY - totalHeight / 2.0
+
+            let textOrigin = CGPoint(
+                x: rect.midX - glyphBounds.midX,
+                y: bottomY + dotDiameter + gap - glyphBounds.minY
+            )
+            cg.textPosition = textOrigin
+            CTLineDraw(line, cg)
+
+            let dotCount = 5
+            let underlineSpan = max(glyphBounds.width * 0.96, rect.width * 0.72)
+            let startCenterX = rect.midX - underlineSpan / 2.0 + dotDiameter / 2.0
+            let step = dotCount > 1 ? (underlineSpan - dotDiameter) / CGFloat(dotCount - 1) : 0
+            cg.setFillColor(color.cgColor)
+            for idx in 0..<dotCount {
+                let cx = startCenterX + CGFloat(idx) * step
+                let dotRect = CGRect(
+                    x: cx - dotDiameter / 2.0,
+                    y: bottomY,
+                    width: dotDiameter,
+                    height: dotDiameter
+                )
+                cg.fillEllipse(in: dotRect)
+            }
+        } else {
+            let textOrigin = CGPoint(
+                x: rect.midX - glyphBounds.midX,
+                y: rect.midY - glyphBounds.midY
+            )
+            cg.textPosition = textOrigin
+            CTLineDraw(line, cg)
         }
     }
 

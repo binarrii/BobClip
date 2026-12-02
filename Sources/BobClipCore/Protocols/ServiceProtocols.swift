@@ -282,6 +282,19 @@ public protocol PasteboardControlling: Sendable {
     func readHTML() async -> String?
     func writeText(_ text: String, plainTextOnly: Bool) async
     func changeCount() async -> Int
+    func hasContent() async -> Bool
+    func hasVisibleText() async -> Bool
+}
+
+public extension PasteboardControlling {
+    func hasContent() async -> Bool {
+        await readText() != nil
+    }
+
+    func hasVisibleText() async -> Bool {
+        guard let text = await readText() else { return false }
+        return SelectionContext.containsVisibleText(text)
+    }
 }
 
 /// Renders `IconSpecifier` descriptors into display-ready icon assets.

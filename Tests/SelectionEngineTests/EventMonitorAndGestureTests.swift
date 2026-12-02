@@ -166,6 +166,15 @@ final class EventMonitorAndGestureTests: XCTestCase {
         let keyOut = detector.process(.keyDown(timestamp: 5.1, modifiers: []))
         XCTAssertEqual(keyOut.cancelledHoldGeneration, cancelledTimer.generation)
         XCTAssertNil(detector.evaluateHoldTimer(generation: cancelledTimer.generation, timestamp: 5.3))
+
+        // Dragging after holdFired must still emit `.drag` on mouseUp so empty-input Paste transitions to selection
+        let holdDragDown = detector.process(.mouseDown(location: ScreenPoint(x: 200, y: 200), timestamp: 6.0, clickCount: 1, modifiers: []))
+        let holdDragTimer = try XCTUnwrap(holdDragDown.scheduledHold)
+        let firedHoldBeforeDrag = detector.evaluateHoldTimer(generation: holdDragTimer.generation, timestamp: 6.26)
+        XCTAssertEqual(firedHoldBeforeDrag?.kind, .hold)
+        _ = detector.process(.mouseDragged(location: ScreenPoint(x: 260, y: 200), timestamp: 6.32, modifiers: []))
+        let afterHoldDragUp = detector.process(.mouseUp(location: ScreenPoint(x: 260, y: 200), timestamp: 6.38, clickCount: 1, modifiers: []))
+        XCTAssertEqual(afterHoldDragUp.trigger?.kind, .drag)
     }
 
     func testEventMonitorServiceStreamsHoldFallbackAndSyntheticTriggers() async throws {

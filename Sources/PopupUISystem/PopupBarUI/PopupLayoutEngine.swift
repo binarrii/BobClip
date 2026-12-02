@@ -194,7 +194,9 @@ public enum PopupSlotKind: Sendable, Equatable, Hashable {
         switch self {
         case .separator:
             return false
-        case .action, .folder, .backButton, .moreButton, .previousPageButton:
+        case .action(let item), .folder(let item):
+            return item.isEnabled
+        case .backButton, .moreButton, .previousPageButton:
             return true
         }
     }

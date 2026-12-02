@@ -395,6 +395,7 @@ private struct LayoutItemIconView: View {
         guard tintColorHex == nil,
               case .symbol(let name, let modifiers) = effectiveSpecifier,
               modifiers == IconModifier(),
+              !IconRenderer.isCustomRenderedSymbol(name),
               NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil else {
             return nil
         }

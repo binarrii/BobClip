@@ -452,4 +452,178 @@ final class ActionExecutorAndBuiltInsTests: XCTestCase {
             IconSpecifier.defaultBuiltInIcon(forCanonical: BuiltInExtensionsCatalog.copyIdentifier)
         )
     }
+
+    func testBuiltInCutAndPasteDynamicAvailabilityChecksEditabilityAndClipboardContent() async {
+        let pasteboard = MockPasteboardController(initialText: nil)
+        let services = RuntimeSystemServices(pasteboard: pasteboard)
+
+        // 1. Cut requires canCut == true AND non-empty selection
+        let emptyCut = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.cutIdentifier,
+            context: SelectionContext(text: "", canCut: true, canPaste: true),
+            services: services
+        )
+        XCTAssertTrue(emptyCut.isEmpty)
+
+        let readOnlyCut = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.cutIdentifier,
+            context: SelectionContext(text: "hello", canCut: false, canPaste: false),
+            services: services
+        )
+        XCTAssertTrue(readOnlyCut.isEmpty)
+
+        let editableCut = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.cutIdentifier,
+            context: SelectionContext(text: "hello", canCut: true, canPaste: true),
+            services: services
+        )
+        XCTAssertEqual(editableCut.count, 1)
+
+        // 2. Paste requires canPaste == true AND visible non-whitespace text on clipboard
+        let editableContext = SelectionContext(text: "", canCopy: false, canCut: false, canPaste: true)
+        let emptyClipboardPaste = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.pasteIdentifier,
+            context: editableContext,
+            services: services
+        )
+        XCTAssertTrue(emptyClipboardPaste.isEmpty, "Built-in Paste must hide when clipboard is completely empty")
+
+        pasteboard.setHasNonTextItems(true)
+        let imageClipboardPaste = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.pasteIdentifier,
+            context: editableContext,
+            services: services
+        )
+        XCTAssertTrue(imageClipboardPaste.isEmpty, "Built-in Paste must hide when clipboard holds only non-text items (e.g. image)")
+
+        pasteboard.clear()
+        await pasteboard.writeText("   \n\t\u{200B} ", plainTextOnly: true)
+        let whitespaceClipboardPaste = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.pasteIdentifier,
+            context: editableContext,
+            services: services
+        )
+        XCTAssertTrue(whitespaceClipboardPaste.isEmpty, "Built-in Paste must hide when clipboard contains only whitespace/invisible text")
+
+        pasteboard.clear()
+        await pasteboard.writeText("copied text", plainTextOnly: true)
+        let textClipboardPaste = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.pasteIdentifier,
+            context: editableContext,
+            services: services
+        )
+        XCTAssertEqual(textClipboardPaste.count, 1)
+
+        let readOnlyPaste = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.pasteIdentifier,
+            context: SelectionContext(text: "hello", canCopy: true, canCut: false, canPaste: false),
+            services: services
+        )
+        XCTAssertTrue(readOnlyPaste.isEmpty, "Built-in Paste must stay hidden on read-only targets even with clipboard text")
+
+        // 3. Reveal File dynamically requires an existing file/directory on disk (rejecting /boost, /grill-me, /api/v1/users)
+        let tempFileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bobclip-reveal-check-\(UUID().uuidString).txt")
+        FileManager.default.createFile(atPath: tempFileURL.path, contents: Data("ok".utf8))
+        defer { try? FileManager.default.removeItem(at: tempFileURL) }
+
+        let existingReveal = await BuiltInExtensionsCatalog.resolveDynamicActions(
+            for: BuiltInExtensionsCatalog.revealFileIdentifier,
+            context: SelectionContext(
+                text: tempFileURL.path,
+                extracted: ExtractedData(paths: [tempFileURL.path])
+            ),
+            services: services
+        )
+        XCTAssertEqual(existingReveal.count, 1, "Reveal File must appear for a path that exists on disk")
+
+        for fakePath in ["/boost", "/grill-me", "/api/v1/users", "/tmp/definitely-missing-\(UUID().uuidString)"] {
+            let missingReveal = await BuiltInExtensionsCatalog.resolveDynamicActions(
+                for: BuiltInExtensionsCatalog.revealFileIdentifier,
+                context: SelectionContext(
+                    text: fakePath,
+                    extracted: ExtractedData(paths: [fakePath])
+                ),
+                services: services
+            )
+            XCTAssertTrue(missingReveal.isEmpty, "Reveal File must hide for non-existent path \(fakePath)")
+        }
+
+        // 4. Third-party extensions: mutating hooks (after: paste-result / before: cut) default to requiring editable target,
+        //    and ALL third-party extensions (even with explicit `requirements: [paste]`) hide when selected text has no visible chars.
+        let pasteResultSnippet = """
+        // #popclip
+        // name: Uppercase Replace
+        // identifier: com.example.upperreplace
+        // after: paste-result
+        return popclip.input.text.toUpperCase();
+        """
+        let cutHookSnippet = """
+        // #popclip
+        // name: Cut Wrapper
+        // identifier: com.example.cutwrapper
+        // before: cut
+        return popclip.input.text;
+        """
+        let explicitPasteOnlySnippet = """
+        // #popclip
+        // name: Custom Paste Helper
+        // identifier: com.example.custompaste
+        // requirements: [paste]
+        return "inserted";
+        """
+        let parsedPasteResult = try! ExtensionParser.parseSnippet(pasteResultSnippet)
+        let parsedCutHook = try! ExtensionParser.parseSnippet(cutHookSnippet)
+        let parsedExplicitPasteOnly = try! ExtensionParser.parseSnippet(explicitPasteOnlySnippet)
+
+        XCTAssertEqual(parsedPasteResult.summary.actions.first?.requirements, [.keyword(.text), .keyword(.paste)])
+        XCTAssertEqual(parsedCutHook.summary.actions.first?.requirements, [.keyword(.text), .keyword(.cut)])
+
+        let executor = ActionExecutor(systemServices: services)
+        let host = MockActionHost()
+
+        let readOnlyTextCtx = SelectionContext(text: "hello", canCopy: true, canCut: false, canPaste: false)
+        let editableTextCtx = SelectionContext(text: "hello", canCopy: true, canCut: true, canPaste: true)
+        let emptyEditableCtx = SelectionContext(text: "", canCopy: false, canCut: false, canPaste: true)
+
+        let pasteResultOnReadOnly = try! await executor.resolveDynamicActions(
+            for: parsedPasteResult.summary,
+            files: parsedPasteResult.files,
+            context: readOnlyTextCtx,
+            host: host
+        )
+        XCTAssertTrue(pasteResultOnReadOnly.isEmpty, "after: paste-result extension must hide on read-only targets")
+
+        let pasteResultOnEditable = try! await executor.resolveDynamicActions(
+            for: parsedPasteResult.summary,
+            files: parsedPasteResult.files,
+            context: editableTextCtx,
+            host: host
+        )
+        XCTAssertEqual(pasteResultOnEditable.count, 1)
+
+        let cutHookOnReadOnly = try! await executor.resolveDynamicActions(
+            for: parsedCutHook.summary,
+            files: parsedCutHook.files,
+            context: readOnlyTextCtx,
+            host: host
+        )
+        XCTAssertTrue(cutHookOnReadOnly.isEmpty, "before: cut extension must hide on read-only targets")
+
+        let cutHookOnEditable = try! await executor.resolveDynamicActions(
+            for: parsedCutHook.summary,
+            files: parsedCutHook.files,
+            context: editableTextCtx,
+            host: host
+        )
+        XCTAssertEqual(cutHookOnEditable.count, 1)
+
+        let customPasteOnEmpty = try! await executor.resolveDynamicActions(
+            for: parsedExplicitPasteOnly.summary,
+            files: parsedExplicitPasteOnly.files,
+            context: emptyEditableCtx,
+            host: host
+        )
+        XCTAssertTrue(customPasteOnEmpty.isEmpty, "Third-party extension must hide on empty selection even with requirements: [paste]")
+    }
 }

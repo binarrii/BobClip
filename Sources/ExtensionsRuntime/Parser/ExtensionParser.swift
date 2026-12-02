@@ -1011,9 +1011,13 @@ public enum ExtensionParser: Sendable {
             return nil
         }
 
-        // Default: static actions without explicit `requirements` require non-whitespace text.
+        // Default: static actions without explicit `requirements` require non-whitespace visible text,
+        // and mutating hooks (`paste-result`, `paste`, `cut`) additionally require an editable target.
         if !hasExplicitRequirements && !isDynamic && requirements.isEmpty {
             requirements = [.keyword(.text)]
+            if let mutatingReq = Self.defaultMutatingRequirement(beforeHook: beforeHook, afterHook: afterHook) {
+                requirements.append(mutatingReq)
+            }
         }
 
         return ActionDefinition(
@@ -1039,6 +1043,25 @@ public enum ExtensionParser: Sendable {
             isDynamic: isDynamic,
             metadata: metadata
         )
+    }
+
+    /// Returns the implicit editable-target requirement (`.cut` or `.paste`) for actions using
+    /// mutating `before`/`after` hooks when `requirements` is not explicitly specified.
+    public static func defaultMutatingRequirement(
+        beforeHook: BeforeHook?,
+        afterHook: AfterHook?
+    ) -> RequirementSpec? {
+        if beforeHook == .cut || afterHook == .cut {
+            return .keyword(.cut)
+        }
+        if beforeHook == .paste
+            || beforeHook == .pastePlain
+            || afterHook == .paste
+            || afterHook == .pastePlain
+            || afterHook == .pasteResult {
+            return .keyword(.paste)
+        }
+        return nil
     }
 
     // MARK: - Options Parsing

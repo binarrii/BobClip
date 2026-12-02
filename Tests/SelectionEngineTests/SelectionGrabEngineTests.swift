@@ -1,5 +1,6 @@
 import AppKit
 import BobClipCore
+import os
 @testable import SelectionEngine
 import XCTest
 
@@ -1092,5 +1093,1901 @@ final class SelectionGrabEngineTests: XCTestCase {
             cancellation: CancellationToken()
         )
         XCTAssertNil(suppressedWithoutIBeam)
+    }
+
+    func testEditableGateRejectsMenuBarFalsePositivesAndAllowsStaleDisabledEditableInputs() async throws {
+        let pasteboard = PasteboardController(backend: InMemoryPasteboardBackend())
+
+        // 1. Read-only webpage text in Chrome/Electron where Edit->Cut/Paste menu items report enabled:
+        //    must NOT set canCut, canPaste, or isEditableField.
+        let readOnlyWebInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: "Static article paragraph",
+                axRole: "AXWebArea",
+                isEditable: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            )
+        )
+        let readOnlyEngine = SelectionGrabEngine(pasteboard: pasteboard, accessibility: readOnlyWebInspector)
+        for bundleID in ["com.google.Chrome", "com.tinyspeck.slackmacgap", "com.apple.Safari"] {
+            let grabbed = try await readOnlyEngine.grabSelection(
+                trigger: .drag,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(bundleIdentifier: bundleID, cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            let ctx = try XCTUnwrap(grabbed)
+            XCTAssertTrue(ctx.canCopy)
+            XCTAssertFalse(ctx.canCut, "Read-only selection in \(bundleID) must not enable Cut")
+            XCTAssertFalse(ctx.canPaste, "Read-only selection in \(bundleID) must not enable Paste")
+            XCTAssertFalse(ctx.environment.isEditableField)
+        }
+
+        // 2. Verified editable input where unvalidated Edit menu reports Cut/Paste disabled:
+        //    must still enable canCut and canPaste for selected text.
+        let editableInputInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: "draft reply",
+                axRole: "AXTextField",
+                isEditable: true,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: false,
+                    canPaste: false,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            )
+        )
+        let editableEngine = SelectionGrabEngine(pasteboard: pasteboard, accessibility: editableInputInspector)
+        let grabbedEditable = try await editableEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.Chrome", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let editableCtx = try XCTUnwrap(grabbedEditable)
+        XCTAssertTrue(editableCtx.canCopy)
+        XCTAssertTrue(editableCtx.canCut)
+        XCTAssertTrue(editableCtx.canPaste)
+        XCTAssertTrue(editableCtx.environment.isEditableField)
+    }
+
+    func testEmptySelectionFastPathSkipsCopyFallbackAndRespectsTriggerKinds() async throws {
+        let pasteboard = PasteboardController(backend: InMemoryPasteboardBackend())
+        let editCopyInvocations = OSAllocatedUnfairLock(initialState: 0)
+        let keyCopyInvocations = OSAllocatedUnfairLock(initialState: 0)
+
+        let emptyEditableInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                selectionBounds: ScreenRect(x: 320, y: 400, width: 2, height: 18),
+                axRole: "AXTextField",
+                isEditable: true,
+                confirmedEmptySelection: true,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                editCopyInvocations.withLock { $0 += 1 }
+                return false
+            }
+        )
+        let keyPoster = MockKeyEventPoster {
+            keyCopyInvocations.withLock { $0 += 1 }
+            return false
+        }
+        let engine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: emptyEditableInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.25)
+        )
+
+        // Eligible empty-selection triggers (.hold, .addressBar, .manual) return empty-text Paste context immediately
+        for trigger in [TriggerKind.hold, .addressBar, .manual] {
+            let grabbed = try await engine.grabSelection(
+                trigger: trigger,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.Chrome",
+                    isAddressBarFocused: trigger == .addressBar,
+                    cursorCategory: .iBeam,
+                    mouseLocation: ScreenPoint(x: 325, y: 405)
+                ),
+                cancellation: CancellationToken()
+            )
+            let ctx = try XCTUnwrap(grabbed)
+            XCTAssertEqual(ctx.text, "")
+            XCTAssertFalse(ctx.canCopy)
+            XCTAssertFalse(ctx.canCut)
+            XCTAssertTrue(ctx.canPaste)
+            XCTAssertTrue(ctx.environment.isEditableField)
+            XCTAssertEqual(ctx.selectionBounds, ScreenRect(x: 320, y: 400, width: 2, height: 18))
+        }
+        XCTAssertEqual(editCopyInvocations.withLock { $0 }, 0, "Fast-path must not invoke Edit->Copy on confirmed empty input")
+        XCTAssertEqual(keyCopyInvocations.withLock { $0 }, 0, "Fast-path must not post Cmd+C on confirmed empty input")
+
+        // Non-eligible triggers (.drag, .multiClick, .shiftClick) must NOT emit an empty-selection context
+        for trigger in [TriggerKind.drag, .multiClick, .shiftClick] {
+            let result = try await engine.grabSelection(
+                trigger: trigger,
+                preferredStrategies: [.accessibility],
+                environment: EnvironmentContext(bundleIdentifier: "com.google.Chrome", cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(result, "Empty selection on \(trigger.rawValue) must not pop up")
+        }
+    }
+
+    func testTerminalAndNonAXCodeEditorSelectionPermissions() async throws {
+        let pasteboard = PasteboardController(backend: InMemoryPasteboardBackend())
+
+        // 1. Terminal (Terminal.app exposes AXTextArea + isEditable: true):
+        //    - With selected text: read-only (no Cut, no Paste)
+        //    - Empty selection on .hold: Paste only (no Cut, no Copy)
+        let terminalSelectedInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: "git status",
+                axRole: "AXTextArea",
+                isEditable: true,
+                capabilities: AccessibilityCapabilities(canCopy: true, canCut: false, canPaste: true)
+            )
+        )
+        let terminalSelectedEngine = SelectionGrabEngine(pasteboard: pasteboard, accessibility: terminalSelectedInspector)
+        for termBundle in ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty"] {
+            let grabbed = try await terminalSelectedEngine.grabSelection(
+                trigger: .drag,
+                preferredStrategies: [.accessibility],
+                environment: EnvironmentContext(bundleIdentifier: termBundle, cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            let ctx = try XCTUnwrap(grabbed)
+            XCTAssertTrue(ctx.canCopy)
+            XCTAssertFalse(ctx.canCut)
+            XCTAssertFalse(ctx.canPaste)
+            XCTAssertFalse(ctx.environment.isEditableField)
+        }
+
+        let terminalEmptyInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXTextArea",
+                isEditable: false,
+                confirmedEmptySelection: true,
+                capabilities: AccessibilityCapabilities(canCopy: false, canCut: false, canPaste: true)
+            )
+        )
+        let terminalEmptyEngine = SelectionGrabEngine(pasteboard: pasteboard, accessibility: terminalEmptyInspector)
+        let grabbedTermHold = try await terminalEmptyEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: [.accessibility],
+            environment: EnvironmentContext(bundleIdentifier: "com.mitchellh.ghostty", cursorCategory: .arrow),
+            cancellation: CancellationToken()
+        )
+        let termHoldCtx = try XCTUnwrap(grabbedTermHold)
+        XCTAssertEqual(termHoldCtx.text, "")
+        XCTAssertFalse(termHoldCtx.canCopy)
+        XCTAssertFalse(termHoldCtx.canCut)
+        XCTAssertTrue(termHoldCtx.canPaste)
+
+        // 2. Non-AX code editor (JetBrains / Zed) with I-Beam + menu capabilities:
+        //    allows Cut & Paste on selected text and Paste on empty .hold.
+        let jetBrainsSelectedInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: "let x = 1",
+                axRole: "AXGroup",
+                isEditable: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            )
+        )
+        let jbEngine = SelectionGrabEngine(pasteboard: pasteboard, accessibility: jetBrainsSelectedInspector)
+        for editorBundle in ["com.jetbrains.intellij", "dev.zed.zed", "com.sublimetext.4"] {
+            let grabbed = try await jbEngine.grabSelection(
+                trigger: .drag,
+                preferredStrategies: [.accessibility],
+                environment: EnvironmentContext(bundleIdentifier: editorBundle, cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            let ctx = try XCTUnwrap(grabbed)
+            XCTAssertTrue(ctx.canCut, "Non-AX code editor \(editorBundle) should allow Cut on I-Beam selection")
+            XCTAssertTrue(ctx.canPaste, "Non-AX code editor \(editorBundle) should allow Paste on I-Beam selection")
+            XCTAssertTrue(ctx.environment.isEditableField)
+        }
+    }
+
+    func testPasteboardHasContentReflectsEmptyPreGrabClipboardWhileRestorePending() async throws {
+        let backend = InMemoryPasteboardBackend(initialItems: [], initialChangeCount: 1)
+        let pasteboard = PasteboardController(backend: backend)
+        let initiallyHasContent = await pasteboard.hasContent()
+        XCTAssertFalse(initiallyHasContent)
+
+        let inspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXTextArea",
+                isEditable: true,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                await backend.simulateCopy(text: "Transient Grabbed Selection")
+                return true
+            }
+        )
+        let engine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: inspector,
+            configuration: SelectionGrabEngine.Configuration(pasteboardRestoreDelay: 0.15)
+        )
+
+        let grabbed = try await engine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: [.pasteboard],
+            environment: EnvironmentContext(bundleIdentifier: "md.obsidian", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let ctx = try XCTUnwrap(grabbed)
+        XCTAssertEqual(ctx.text, "Transient Grabbed Selection")
+        XCTAssertTrue(ctx.canPaste)
+        // Even though the transient Cmd+C text is still on the backend awaiting delayed restore,
+        // hasContent() and hasVisibleText() must report the user's true empty pre-grab clipboard.
+        let hasContentDuringPendingRestore = await pasteboard.hasContent()
+        let hasVisibleTextDuringPendingRestore = await pasteboard.hasVisibleText()
+        XCTAssertFalse(hasContentDuringPendingRestore)
+        XCTAssertFalse(hasVisibleTextDuringPendingRestore)
+
+        await engine.waitForPendingPasteboardRestores()
+        let hasContentAfterRestore = await pasteboard.hasContent()
+        let hasVisibleTextAfterRestore = await pasteboard.hasVisibleText()
+        XCTAssertFalse(hasContentAfterRestore)
+        XCTAssertFalse(hasVisibleTextAfterRestore)
+
+        // Image-only and whitespace-only clipboards must report hasVisibleText() == false,
+        // while visible text reports true.
+        await backend.writeItems([
+            PasteboardItemSnapshot(payloadsByType: ["public.png": Data([0x89, 0x50, 0x4E, 0x47])])
+        ])
+        let imageHasContent = await pasteboard.hasContent()
+        let imageHasVisibleText = await pasteboard.hasVisibleText()
+        XCTAssertTrue(imageHasContent)
+        XCTAssertFalse(imageHasVisibleText)
+
+        await pasteboard.writeText("   \n\t\u{200B} ", plainTextOnly: true)
+        let whitespaceHasVisibleText = await pasteboard.hasVisibleText()
+        XCTAssertFalse(whitespaceHasVisibleText)
+
+        await pasteboard.writeText("hello", plainTextOnly: true)
+        let textHasVisibleText = await pasteboard.hasVisibleText()
+        XCTAssertTrue(textHasVisibleText)
+    }
+
+    func testDirectEditabilityRejectsChromiumViewsAXGroupAndAcceptsRealInputs() {
+        // 1. Chromium/Electron Views AXGroup containers report AXValue & AXSelectedText as settable,
+        //    yet are layout wrappers outside AXWebArea and must NEVER be treated as editable.
+        let chromiumViewsGroup = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+            role: "AXGroup",
+            subrole: nil,
+            isEnabled: true,
+            axEditable: nil,
+            axDOMEditable: nil,
+            hasValidEditableAncestor: false,
+            isValueSettable: true,
+            isSelectedTextSettable: true
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateDirectEditability(chromiumViewsGroup))
+
+        for nonTextRole in ["AXScrollArea", "AXWebArea", "AXPopUpButton", "AXRadioButton", "AXStaticText"] {
+            let nonText = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+                role: nonTextRole,
+                subrole: nil,
+                isEnabled: true,
+                axEditable: nil,
+                axDOMEditable: nil,
+                hasValidEditableAncestor: false,
+                isValueSettable: true,
+                isSelectedTextSettable: true
+            )
+            XCTAssertFalse(
+                SystemAccessibilityInspector.evaluateDirectEditability(nonText),
+                "\(nonTextRole) with settable AXValue must not be treated as editable"
+            )
+        }
+
+        // 2. Real writable AXTextArea / AXTextField controls (e.g. Antigravity "Message input") are editable.
+        let messageInput = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+            role: "AXTextArea",
+            subrole: nil,
+            isEnabled: true,
+            axEditable: nil,
+            axDOMEditable: nil,
+            hasValidEditableAncestor: true,
+            isValueSettable: true,
+            isSelectedTextSettable: true
+        )
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateDirectEditability(messageInput))
+
+        let nativeTextField = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+            role: "AXTextField",
+            subrole: nil,
+            isEnabled: true,
+            axEditable: nil,
+            axDOMEditable: nil,
+            hasValidEditableAncestor: false,
+            isValueSettable: true,
+            isSelectedTextSettable: nil
+        )
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateDirectEditability(nativeTextField))
+
+        // 3. Read-only AXTextArea (e.g. Console/Mail viewer) and disabled/secure/explicitly non-editable controls are rejected.
+        let readOnlyTextArea = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+            role: "AXTextArea",
+            subrole: nil,
+            isEnabled: true,
+            axEditable: nil,
+            axDOMEditable: nil,
+            hasValidEditableAncestor: false,
+            isValueSettable: false,
+            isSelectedTextSettable: false
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateDirectEditability(readOnlyTextArea))
+
+        let secureField = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+            role: "AXTextField",
+            subrole: "AXSecureTextField",
+            isEnabled: true,
+            axEditable: true,
+            axDOMEditable: true,
+            hasValidEditableAncestor: true,
+            isValueSettable: true,
+            isSelectedTextSettable: true
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateDirectEditability(secureField))
+
+        let disabledInput = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+            role: "AXTextField",
+            subrole: nil,
+            isEnabled: false,
+            axEditable: true,
+            axDOMEditable: true,
+            hasValidEditableAncestor: true,
+            isValueSettable: true,
+            isSelectedTextSettable: true
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateDirectEditability(disabledInput))
+
+        let explicitFalseInsideEditable = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+            role: "AXGroup",
+            subrole: nil,
+            isEnabled: true,
+            axEditable: false,
+            axDOMEditable: nil,
+            hasValidEditableAncestor: true,
+            isValueSettable: true,
+            isSelectedTextSettable: true
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateDirectEditability(explicitFalseInsideEditable))
+
+        // 4. Child AXStaticText inside a web contenteditable element (with valid AXEditableAncestor) is editable.
+        let contentEditableChild = SystemAccessibilityInspector.AXElementEditabilitySnapshot(
+            role: "AXStaticText",
+            subrole: nil,
+            isEnabled: true,
+            axEditable: nil,
+            axDOMEditable: nil,
+            hasValidEditableAncestor: true,
+            isValueSettable: false,
+            isSelectedTextSettable: false
+        )
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateDirectEditability(contentEditableChild))
+    }
+
+    func testTargetEditabilityRejectsReadOnlyWebAreaSelectionWhenComposerRemainsFocused() {
+        // 1. Antigravity/Electron chat: user selects read-only reply in AXWebArea while
+        //    "Message input" remains AXFocusedUIElement. Selection bounds hit-test proves read-only.
+        let readOnlyChatWithFocusedComposer = SystemAccessibilityInspector.AXTargetEditabilityInput(
+            hasNonEmptySelection: true,
+            selectedElementEditable: false,
+            selectionBoundsHitEditable: false,
+            pointerHitEditabilities: [],
+            dragStartHitEditable: nil,
+            focusedEditable: true,
+            focusedEqualsSelected: false,
+            focusedHasConfirmedEmptySelection: true,
+            focusedBoundsIntersectsSelectionBounds: false,
+            focusedMatchesAnyPointerHit: false,
+            candidatePointsEmpty: false,
+            focusedContainsMouseLocation: false,
+            focusedIsTinyProxyWithNonBlockedHit: false
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateTargetEditability(readOnlyChatWithFocusedComposer))
+
+        // 2. Drag starts in read-only chat and releases over "Message input" without selectionBounds:
+        //    dragStartHitEditable == false must keep it read-only.
+        let dragFromReadOnlyOntoComposer = SystemAccessibilityInspector.AXTargetEditabilityInput(
+            hasNonEmptySelection: true,
+            selectedElementEditable: false,
+            selectionBoundsHitEditable: nil,
+            pointerHitEditabilities: [true, false],
+            dragStartHitEditable: false,
+            focusedEditable: true,
+            focusedEqualsSelected: false,
+            focusedHasConfirmedEmptySelection: true,
+            focusedBoundsIntersectsSelectionBounds: nil,
+            focusedMatchesAnyPointerHit: true,
+            candidatePointsEmpty: false,
+            focusedContainsMouseLocation: false,
+            focusedIsTinyProxyWithNonBlockedHit: false
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateTargetEditability(dragFromReadOnlyOntoComposer))
+
+        // 3. Drag starts inside editable composer and drifts out to read-only margin:
+        //    dragStartHitEditable == true keeps it editable.
+        let dragOutOfComposer = SystemAccessibilityInspector.AXTargetEditabilityInput(
+            hasNonEmptySelection: true,
+            selectedElementEditable: false,
+            selectionBoundsHitEditable: nil,
+            pointerHitEditabilities: [false, true],
+            dragStartHitEditable: true,
+            focusedEditable: true,
+            focusedEqualsSelected: false,
+            focusedHasConfirmedEmptySelection: false,
+            focusedBoundsIntersectsSelectionBounds: nil,
+            focusedMatchesAnyPointerHit: true,
+            candidatePointsEmpty: false,
+            focusedContainsMouseLocation: false,
+            focusedIsTinyProxyWithNonBlockedHit: false
+        )
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateTargetEditability(dragOutOfComposer))
+
+        // 4. Manual hotkey on read-only chat (no pointer points, no selectionBounds) while composer
+        //    has confirmed empty selection must NOT misclassify as editable.
+        let manualReadOnlyWithEmptyFocusedComposer = SystemAccessibilityInspector.AXTargetEditabilityInput(
+            hasNonEmptySelection: true,
+            selectedElementEditable: false,
+            selectionBoundsHitEditable: nil,
+            pointerHitEditabilities: [],
+            dragStartHitEditable: nil,
+            focusedEditable: true,
+            focusedEqualsSelected: false,
+            focusedHasConfirmedEmptySelection: true,
+            focusedBoundsIntersectsSelectionBounds: nil,
+            focusedMatchesAnyPointerHit: false,
+            candidatePointsEmpty: true,
+            focusedContainsMouseLocation: false,
+            focusedIsTinyProxyWithNonBlockedHit: false
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateTargetEditability(manualReadOnlyWithEmptyFocusedComposer))
+
+        // 5. Manual hotkey on contenteditable selection verified via selectionBounds hit-test -> editable.
+        let manualContentEditable = SystemAccessibilityInspector.AXTargetEditabilityInput(
+            hasNonEmptySelection: true,
+            selectedElementEditable: false,
+            selectionBoundsHitEditable: true,
+            pointerHitEditabilities: [],
+            dragStartHitEditable: nil,
+            focusedEditable: true,
+            focusedEqualsSelected: false,
+            focusedHasConfirmedEmptySelection: false,
+            focusedBoundsIntersectsSelectionBounds: true,
+            focusedMatchesAnyPointerHit: false,
+            candidatePointsEmpty: true,
+            focusedContainsMouseLocation: false,
+            focusedIsTinyProxyWithNonBlockedHit: false
+        )
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateTargetEditability(manualContentEditable))
+
+        // 6. Empty selection Hold in read-only chat while composer is focused elsewhere -> not editable.
+        let emptyHoldReadOnlyChat = SystemAccessibilityInspector.AXTargetEditabilityInput(
+            hasNonEmptySelection: false,
+            selectedElementEditable: false,
+            selectionBoundsHitEditable: nil,
+            pointerHitEditabilities: [false],
+            dragStartHitEditable: nil,
+            focusedEditable: true,
+            focusedEqualsSelected: false,
+            focusedHasConfirmedEmptySelection: false,
+            focusedBoundsIntersectsSelectionBounds: nil,
+            focusedMatchesAnyPointerHit: false,
+            candidatePointsEmpty: false,
+            focusedContainsMouseLocation: false,
+            focusedIsTinyProxyWithNonBlockedHit: false
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateTargetEditability(emptyHoldReadOnlyChat))
+
+        // 7. Empty selection Manual hotkey inside focused composer (resting mouse omitted) -> editable.
+        let emptyManualInComposer = SystemAccessibilityInspector.AXTargetEditabilityInput(
+            hasNonEmptySelection: false,
+            selectedElementEditable: false,
+            selectionBoundsHitEditable: nil,
+            pointerHitEditabilities: [],
+            dragStartHitEditable: nil,
+            focusedEditable: true,
+            focusedEqualsSelected: false,
+            focusedHasConfirmedEmptySelection: false,
+            focusedBoundsIntersectsSelectionBounds: nil,
+            focusedMatchesAnyPointerHit: false,
+            candidatePointsEmpty: true,
+            focusedContainsMouseLocation: false,
+            focusedIsTinyProxyWithNonBlockedHit: false
+        )
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateTargetEditability(emptyManualInComposer))
+    }
+
+    func testAntigravityAndDynamicElectronActivationAndNonPointerMouseOmission() async throws {
+        // 1. Runtime bundle detection recognizes Electron apps (like Antigravity) by their embedded
+        //    Electron Framework without forcing strict-cursor apps into lenient cursor rules.
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BobClipElectronDetect-\(UUID().uuidString)", isDirectory: true)
+        let fakeElectronBundle = tempRoot.appendingPathComponent("FakeElectron.app", isDirectory: true)
+        let fakeNativeBundle = tempRoot.appendingPathComponent("FakeNative.app", isDirectory: true)
+        let electronFW = fakeElectronBundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework", isDirectory: true)
+        try FileManager.default.createDirectory(at: electronFW, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fakeNativeBundle.appendingPathComponent("Contents/Frameworks", isDirectory: true), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        XCTAssertTrue(SystemAccessibilityInspector.bundleContainsElectronFramework(at: fakeElectronBundle))
+        XCTAssertFalse(SystemAccessibilityInspector.bundleContainsElectronFramework(at: fakeNativeBundle))
+
+        // 2. Unlisted Electron apps (such as Antigravity) detected at runtime via isElectronAppOverride
+        //    activate AXManualAccessibility without escalating to AXEnhancedUserInterface.
+        var setCalls: [String] = []
+        let dynamicElectronActivation = await SystemAccessibilityInspector.activateEnhancedAccessibilityIfNeeded(
+            bundleIdentifier: "com.google.antigravity",
+            initialSelectedText: nil,
+            hasEnhancedUserInterface: false,
+            maxRetryAttempts: 0,
+            isElectronAppOverride: true,
+            readBool: { attr in attr == "AXManualAccessibility" ? false : nil },
+            setBool: { attr, value in
+                setCalls.append("\(attr)=\(value)")
+                return attr == "AXManualAccessibility"
+            },
+            reprobe: { () -> String? in nil },
+            retryWait: { _ in false },
+            hasTimeRemaining: { true }
+        )
+        XCTAssertEqual(setCalls, ["AXManualAccessibility=true"])
+        XCTAssertEqual(dynamicElectronActivation.activatedAttribute, "AXManualAccessibility")
+        XCTAssertFalse(dynamicElectronActivation.hasEnhancedUserInterface)
+
+        // 3. Non-pointer triggers (.manual, .appleScript, .urlScheme) omit resting mouseLocation when probing.
+        final class CapturingLocationInspector: AccessibilityInspecting, @unchecked Sendable {
+            private let lock = NSLock()
+            private var pairs: [(mouse: ScreenPoint?, start: ScreenPoint?)] = []
+
+            var recorded: [(mouse: ScreenPoint?, start: ScreenPoint?)] {
+                lock.withLock { pairs }
+            }
+
+            func probeFocusedSelection(
+                processIdentifier: Int32?,
+                timeout: TimeInterval,
+                maxDepth: Int,
+                maxElementVisits: Int
+            ) async -> AccessibilityProbeResult {
+                AccessibilityProbeResult()
+            }
+
+            func probeFocusedSelection(
+                processIdentifier: Int32?,
+                bundleIdentifier: String?,
+                mouseLocation: ScreenPoint?,
+                dragStartLocation: ScreenPoint?,
+                timeout: TimeInterval,
+                maxDepth: Int,
+                maxElementVisits: Int
+            ) async -> AccessibilityProbeResult {
+                lock.withLock { pairs.append((mouseLocation, dragStartLocation)) }
+                return AccessibilityProbeResult(
+                    selectedText: "Selected",
+                    axRole: "AXWebArea",
+                    isEditable: false
+                )
+            }
+
+            func triggerEditCopyMenuItem(processIdentifier: Int32?) async -> Bool { false }
+        }
+
+        let capturingInspector = CapturingLocationInspector()
+        let engine = SelectionGrabEngine(
+            pasteboard: PasteboardController(backend: InMemoryPasteboardBackend()),
+            accessibility: capturingInspector
+        )
+        let restingPoint = ScreenPoint(x: 900, y: 120)
+        let startPoint = ScreenPoint(x: 850, y: 120)
+        for nonPointer in [TriggerKind.manual, .appleScript, .urlScheme] {
+            _ = try await engine.grabSelection(
+                trigger: nonPointer,
+                preferredStrategies: [.accessibility],
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.antigravity",
+                    mouseLocation: restingPoint,
+                    mouseDownLocation: startPoint
+                ),
+                cancellation: CancellationToken()
+            )
+        }
+        _ = try await engine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: [.accessibility],
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                mouseLocation: restingPoint,
+                mouseDownLocation: startPoint
+            ),
+            cancellation: CancellationToken()
+        )
+        let recorded = capturingInspector.recorded
+        XCTAssertEqual(recorded.count, 4)
+        for idx in 0..<3 {
+            XCTAssertNil(recorded[idx].mouse, "Non-pointer trigger must not pass resting mouseLocation")
+            XCTAssertNil(recorded[idx].start, "Non-pointer trigger must not pass dragStartLocation")
+        }
+        XCTAssertEqual(recorded[3].mouse, restingPoint)
+        XCTAssertEqual(recorded[3].start, startPoint)
+    }
+
+    func testHoldAndShiftClickWithNoSelectionNeverSynthesizeCopyInCodeEditorsOrReadOnlyTargets() async throws {
+        // Simulates VS Code / Antigravity / JetBrains / Sublime `emptySelectionClipboard` where
+        // invoking Edit -> Copy or Cmd+C with no selection copies the entire current line (or "\n").
+        let pbBackend = InMemoryPasteboardBackend(initialChangeCount: 1)
+        let pasteboard = PasteboardController(backend: pbBackend)
+        let editCopyCount = OSAllocatedUnfairLock(initialState: 0)
+        let keyCopyCount = OSAllocatedUnfairLock(initialState: 0)
+
+        let keyPoster = MockKeyEventPoster {
+            keyCopyCount.withLock { $0 += 1 }
+            await pbBackend.simulateCopy(text: "    let currentLine = 42\n")
+            return true
+        }
+
+        // 1. `.hold` in Antigravity / VS Code editor with NO selection and confirmedEmptySelection == false:
+        //    must NEVER invoke Edit->Copy or Cmd+C; must emit Paste-only context (canCopy=false, canCut=false, canPaste=true).
+        let unconfirmedEditableInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXTextArea",
+                isEditable: true,
+                confirmedEmptySelection: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                editCopyCount.withLock { $0 += 1 }
+                await pbBackend.simulateCopy(text: "    let currentLine = 42\n")
+                return true
+            }
+        )
+        let unconfirmedEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: unconfirmedEditableInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+        for bundleID in ["com.google.antigravity", "com.microsoft.VSCode", "com.sublimetext.4", "dev.zed.zed"] {
+            let grabbed = try await unconfirmedEngine.grabSelection(
+                trigger: .hold,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(bundleIdentifier: bundleID, cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            let ctx = try XCTUnwrap(grabbed, "Hold in editable \(bundleID) should emit Paste-only context")
+            XCTAssertEqual(ctx.text, "")
+            XCTAssertFalse(ctx.canCopy, "Hold without selection must never enable Copy in \(bundleID)")
+            XCTAssertFalse(ctx.canCut, "Hold without selection must never enable Cut in \(bundleID)")
+            XCTAssertTrue(ctx.canPaste)
+        }
+
+        // 2. `.hold` in non-AX code editor override (JetBrains [.keyboardCopy]) and Terminal override (Ghostty [.blindKeyboard]):
+        //    must NEVER post Cmd+C; must emit Paste-only context.
+        let nonAXHoldInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXGroup",
+                isEditable: false,
+                confirmedEmptySelection: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                editCopyCount.withLock { $0 += 1 }
+                await pbBackend.simulateCopy(text: "\n")
+                return true
+            }
+        )
+        let nonAXHoldEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: nonAXHoldInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+        let jbHold = try await nonAXHoldEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: [.keyboardCopy],
+            environment: EnvironmentContext(bundleIdentifier: "com.jetbrains.intellij", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let jbHoldCtx = try XCTUnwrap(jbHold)
+        XCTAssertEqual(jbHoldCtx.text, "")
+        XCTAssertFalse(jbHoldCtx.canCopy)
+        XCTAssertFalse(jbHoldCtx.canCut)
+        XCTAssertTrue(jbHoldCtx.canPaste)
+
+        let ghosttyHold = try await nonAXHoldEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: [.blindKeyboard],
+            environment: EnvironmentContext(bundleIdentifier: "com.mitchellh.ghostty", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let ghosttyHoldCtx = try XCTUnwrap(ghosttyHold)
+        XCTAssertEqual(ghosttyHoldCtx.text, "")
+        XCTAssertFalse(ghosttyHoldCtx.canCopy)
+        XCTAssertFalse(ghosttyHoldCtx.canCut)
+        XCTAssertTrue(ghosttyHoldCtx.canPaste)
+
+        // 3. `.hold` and `.manual` on read-only target (both confirmedEmptySelection == true and false):
+        //    must return nil without invoking Edit->Copy or Cmd+C.
+        for confirmedEmpty in [true, false] {
+            let readOnlyInspector = MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: nil,
+                    axRole: "AXWebArea",
+                    isEditable: false,
+                    confirmedEmptySelection: confirmedEmpty,
+                    capabilities: AccessibilityCapabilities(
+                        canCopy: true,
+                        canCut: true,
+                        canPaste: true,
+                        hasEditCopyMenuItem: true,
+                        editCopyMenuItemEnabled: true
+                    )
+                ),
+                onTriggerEditCopy: {
+                    editCopyCount.withLock { $0 += 1 }
+                    await pbBackend.simulateCopy(text: "stale line\n")
+                    return true
+                }
+            )
+            let readOnlyEngine = SelectionGrabEngine(
+                pasteboard: pasteboard,
+                accessibility: readOnlyInspector,
+                keyPoster: keyPoster,
+                configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+            )
+            let holdResult = try await readOnlyEngine.grabSelection(
+                trigger: .hold,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(holdResult, "Hold on read-only target (confirmedEmpty=\(confirmedEmpty)) must return nil")
+
+            if confirmedEmpty {
+                let manualResult = try await readOnlyEngine.grabSelection(
+                    trigger: .manual,
+                    preferredStrategies: DefaultsStore.defaultGrabOrder,
+                    environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+                    cancellation: CancellationToken()
+                )
+                XCTAssertNil(manualResult, "Manual trigger on confirmed-empty read-only target must return nil")
+            }
+        }
+
+        // 4. `.shiftClick` with NO selection (confirmedEmptySelection == true) using FULL defaultGrabOrder:
+        //    must return nil and NEVER invoke Edit->Copy or Cmd+C (previously fell through and copied current line).
+        let shiftEmptyInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXTextArea",
+                isEditable: true,
+                confirmedEmptySelection: true,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                editCopyCount.withLock { $0 += 1 }
+                await pbBackend.simulateCopy(text: "    let currentLine = 42\n")
+                return true
+            }
+        )
+        let shiftEmptyEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: shiftEmptyInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+        for bundleID in ["com.google.antigravity", "com.microsoft.VSCode", "com.google.Chrome", "com.apple.TextEdit"] {
+            let shiftResult = try await shiftEmptyEngine.grabSelection(
+                trigger: .shiftClick,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(bundleIdentifier: bundleID, cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(shiftResult, "Shift+Click with confirmed empty selection in \(bundleID) must return nil")
+        }
+
+        // 5. `.shiftClick` with disabled Edit->Copy menu item and unconfirmed AX must NOT fire blindKeyboard Cmd+C.
+        let disabledCopyShiftInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXTextArea",
+                isEditable: true,
+                confirmedEmptySelection: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: false,
+                    canCut: false,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: false
+                )
+            )
+        )
+        let disabledCopyShiftEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: disabledCopyShiftInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+        let disabledCopyShiftResult = try await disabledCopyShiftEngine.grabSelection(
+            trigger: .shiftClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(disabledCopyShiftResult)
+
+        XCTAssertEqual(editCopyCount.withLock { $0 }, 0, "No synthetic Edit->Copy may run on empty Hold or Shift+Click")
+        XCTAssertEqual(keyCopyCount.withLock { $0 }, 0, "No synthetic Cmd+C may run on empty Hold or Shift+Click")
+
+        // 6. Real `.shiftClick` and `.hold` selections exposed via AX continue to work normally,
+        //    and `.drag` still falls back to pasteboard when AX misses (e.g. accessibilitySupport=off).
+        let realSelectionInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: "extended selection",
+                axRole: "AXTextArea",
+                isEditable: true,
+                confirmedEmptySelection: false,
+                capabilities: AccessibilityCapabilities(canCopy: true, canCut: true, canPaste: true)
+            )
+        )
+        let realSelectionEngine = SelectionGrabEngine(pasteboard: pasteboard, accessibility: realSelectionInspector)
+        for trigger in [TriggerKind.shiftClick, .hold] {
+            let grabbed = try await realSelectionEngine.grabSelection(
+                trigger: trigger,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            let ctx = try XCTUnwrap(grabbed)
+            XCTAssertEqual(ctx.text, "extended selection")
+            XCTAssertTrue(ctx.canCopy)
+            XCTAssertTrue(ctx.canCut)
+            XCTAssertTrue(ctx.canPaste)
+        }
+
+        let dragFallbackResult = try await shiftEmptyEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        XCTAssertEqual(dragFallbackResult?.text, "    let currentLine = 42\n")
+        XCTAssertEqual(dragFallbackResult?.grabStrategy, .pasteboard)
+        await shiftEmptyEngine.waitForPendingPasteboardRestores()
+    }
+
+    func testEvaluateElementSelectionConfirmedEmptyHandlesWebAreaMarkerRangesAndContentEditable() {
+        // 1. Native AXTextField / AXTextArea with zero-length range or empty value or empty AXSelectedText.
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXTextArea",
+            selectedRangeLength: 0,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            selectedText: nil,
+            value: "existing content",
+            isExplicitlyEditable: false
+        )))
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXTextField",
+            selectedRangeLength: nil,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            selectedText: nil,
+            value: "",
+            isExplicitlyEditable: false
+        )))
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXTextArea",
+            selectedRangeLength: nil,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            selectedText: "",
+            value: "existing content",
+            isExplicitlyEditable: false
+        )))
+
+        // 2. Chromium / Electron / WebKit AXWebArea with collapsed zero-length marker range (even when AXSelectedText is nil)
+        //    or empty AXSelectedText == "".
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXWebArea",
+            selectedRangeLength: 0,
+            hasMarkerRange: true,
+            markerRangeConfirmedEmpty: true,
+            selectedText: nil,
+            value: nil,
+            isExplicitlyEditable: false
+        )))
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXWebArea",
+            selectedRangeLength: nil,
+            hasMarkerRange: true,
+            markerRangeConfirmedEmpty: true,
+            selectedText: nil,
+            value: nil,
+            isExplicitlyEditable: false
+        )))
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXWebArea",
+            selectedRangeLength: nil,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            selectedText: "",
+            value: nil,
+            isExplicitlyEditable: false
+        )))
+
+        // 3. Contenteditable AXGroup with AXEditable/AXDOMEditable == true and AXSelectedText == "".
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXGroup",
+            selectedRangeLength: nil,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            selectedText: "",
+            value: nil,
+            isExplicitlyEditable: true
+        )))
+
+        // 4. Non-empty selection or positive range length must NEVER be confirmed empty.
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXTextArea",
+            selectedRangeLength: 5,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            selectedText: "hello",
+            value: "hello world",
+            isExplicitlyEditable: false
+        )))
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXWebArea",
+            selectedRangeLength: 0,
+            hasMarkerRange: true,
+            markerRangeConfirmedEmpty: false,
+            selectedText: nil,
+            value: nil,
+            isExplicitlyEditable: false
+        )))
+        // 5. Generic non-editable AXGroup without range or marker range is NOT confirmed empty.
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXGroup",
+            selectedRangeLength: nil,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            selectedText: "",
+            value: nil,
+            isExplicitlyEditable: false
+        )))
+    }
+
+    func testShiftClickUnconfirmedEmptyAndEmptySelectionClipboardMarkersNeverTriggerCopyOrCut() async throws {
+        // 1. `.shiftClick` with confirmedEmptySelection == false (e.g., AXWebArea with nil marker range,
+        //    or non-AX code editors like Sublime/JetBrains/Zed) must NEVER invoke Edit->Copy or Cmd+C.
+        let editCopyCount = OSAllocatedUnfairLock(initialState: 0)
+        let keyCopyCount = OSAllocatedUnfairLock(initialState: 0)
+        let backend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("User Clipboard".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: backend)
+
+        let unconfirmedEmptyInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXWebArea",
+                isEditable: true,
+                confirmedEmptySelection: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                editCopyCount.withLock { $0 += 1 }
+                await backend.simulateCopy(text: "whole line copied\n")
+                return true
+            }
+        )
+        let keyPoster = MockKeyEventPoster {
+            keyCopyCount.withLock { $0 += 1 }
+            await backend.simulateCopy(text: "whole line copied\n")
+            return true
+        }
+        let engine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: unconfirmedEmptyInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+
+        for (bundleID, strategies) in [
+            ("com.google.antigravity", DefaultsStore.defaultGrabOrder),
+            ("com.google.Chrome", DefaultsStore.defaultGrabOrder),
+            ("com.sublimetext.4", DefaultsStore.defaultGrabOrder),
+            ("com.jetbrains.intellij", [GrabStrategy.keyboardCopy]),
+            ("com.mitchellh.ghostty", [GrabStrategy.blindKeyboard])
+        ] {
+            let result = try await engine.grabSelection(
+                trigger: .shiftClick,
+                preferredStrategies: strategies,
+                environment: EnvironmentContext(bundleIdentifier: bundleID, cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(result, ".shiftClick with no AX selection in \(bundleID) must not synthesize copy")
+        }
+        XCTAssertEqual(editCopyCount.withLock { $0 }, 0)
+        XCTAssertEqual(keyCopyCount.withLock { $0 }, 0)
+
+        // 2. Even on `.drag`, pasteboard payloads carrying VS Code/Antigravity `isFromEmptySelection:true`
+        //    or Sublime `com.sublimetext.fullLine` metadata must be rejected as `.empty` and restore clipboard.
+        let vscodeEmptyLineInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXGroup",
+                isEditable: true,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                await backend.simulateCopy(
+                    text: "let untouchedLine = 42\n",
+                    extraPayloads: [
+                        "vscode-editor-data": Data(#"{"version":1,"isFromEmptySelection":true,"mode":"swift"}"#.utf8)
+                    ]
+                )
+                return true
+            }
+        )
+        let vscodeEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: vscodeEmptyLineInspector,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+        let vscodeDrag = try await vscodeEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: [.pasteboard],
+            environment: EnvironmentContext(bundleIdentifier: "com.google.antigravity", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(vscodeDrag, "VS Code/Antigravity empty-selection line copy must be rejected")
+        await vscodeEngine.waitForPendingPasteboardRestores()
+        let restoredAfterVSCode = await pasteboard.readText()
+        XCTAssertEqual(restoredAfterVSCode, "User Clipboard")
+
+        let sublimeEmptyLineInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXGroup",
+                isEditable: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    canCut: true,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                await backend.simulateCopy(
+                    text: "sublime line\n",
+                    extraPayloads: [
+                        "com.sublimetext.fullLine": Data("1".utf8)
+                    ]
+                )
+                return true
+            }
+        )
+        let sublimeEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: sublimeEmptyLineInspector,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+        let sublimeDrag = try await sublimeEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: [.pasteboard],
+            environment: EnvironmentContext(bundleIdentifier: "com.sublimetext.4", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(sublimeDrag, "Sublime full-line empty-selection copy must be rejected")
+        await sublimeEngine.waitForPendingPasteboardRestores()
+        let restoredAfterSublime = await pasteboard.readText()
+        XCTAssertEqual(restoredAfterSublime, "User Clipboard")
+    }
+
+    func testMultiClickWithConfirmedEmptySelectionNeverSynthesizesCopyInReadOnlyOrEditableTargets() async throws {
+        let backend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("User Clipboard".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: backend)
+        let editCopyCount = OSAllocatedUnfairLock(initialState: 0)
+        let keyCopyCount = OSAllocatedUnfairLock(initialState: 0)
+
+        let keyPoster = MockKeyEventPoster {
+            keyCopyCount.withLock { $0 += 1 }
+            await backend.simulateCopy(text: "Accidental copied item")
+            return true
+        }
+
+        for isEditable in [false, true] {
+            let inspector = MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: nil,
+                    axRole: isEditable ? "AXTextArea" : "AXWebArea",
+                    isEditable: isEditable,
+                    confirmedEmptySelection: true,
+                    capabilities: AccessibilityCapabilities(
+                        canCopy: true,
+                        canCut: true,
+                        canPaste: true,
+                        hasEditCopyMenuItem: true,
+                        editCopyMenuItemEnabled: true
+                    )
+                ),
+                onTriggerEditCopy: {
+                    editCopyCount.withLock { $0 += 1 }
+                    await backend.simulateCopy(text: "Accidental copied item")
+                    return true
+                }
+            )
+            let engine = SelectionGrabEngine(
+                pasteboard: pasteboard,
+                accessibility: inspector,
+                keyPoster: keyPoster,
+                configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+            )
+            for bundleID in ["com.google.Chrome", "com.google.antigravity", "com.microsoft.VSCode", "com.apple.Safari", "com.apple.TextEdit"] {
+                for clicks in [2, 3] {
+                    let result = try await engine.grabSelection(
+                        trigger: .multiClick,
+                        preferredStrategies: DefaultsStore.defaultGrabOrder,
+                        environment: EnvironmentContext(
+                            bundleIdentifier: bundleID,
+                            cursorCategory: .iBeam,
+                            mouseLocation: ScreenPoint(x: 400, y: 300),
+                            clickCount: clicks
+                        ),
+                        cancellation: CancellationToken()
+                    )
+                    XCTAssertNil(
+                        result,
+                        "multiClick (clicks=\(clicks), editable=\(isEditable)) with confirmedEmptySelection in \(bundleID) must return nil"
+                    )
+                }
+            }
+        }
+
+        XCTAssertEqual(editCopyCount.withLock { $0 }, 0)
+        XCTAssertEqual(keyCopyCount.withLock { $0 }, 0)
+    }
+
+    func testMultiClickRejectsStaleSelectionFarFromClickPointWhileAllowingValidDoubleAndTripleClicks() async throws {
+        // 1. Pure geometric validation tests
+        let wordBounds = ScreenRect(x: 150, y: 700, width: 90, height: 20)
+        // Exact word hit
+        XCTAssertTrue(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: wordBounds,
+            mouseLocation: ScreenPoint(x: 195, y: 710),
+            clickCount: 2
+        ))
+        // Slight drift within tolerance
+        XCTAssertTrue(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: wordBounds,
+            mouseLocation: ScreenPoint(x: 290, y: 740),
+            clickCount: 2
+        ))
+        // Vertically far stale selection (double-click & triple-click)
+        XCTAssertFalse(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: wordBounds,
+            mouseLocation: ScreenPoint(x: 195, y: 200),
+            clickCount: 2
+        ))
+        XCTAssertFalse(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: wordBounds,
+            mouseLocation: ScreenPoint(x: 195, y: 200),
+            clickCount: 3
+        ))
+        // Side-by-side split pane: double-click far to the right at same Y -> stale
+        XCTAssertFalse(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: wordBounds,
+            mouseLocation: ScreenPoint(x: 820, y: 710),
+            clickCount: 2
+        ))
+        // Right-pane stale selection vs left-sidebar triple-click at same Y -> stale
+        let rightPaneBounds = ScreenRect(x: 900, y: 400, width: 80, height: 20)
+        XCTAssertFalse(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: rightPaneBounds,
+            mouseLocation: ScreenPoint(x: 100, y: 410),
+            clickCount: 3
+        ))
+        // Legitimate triple-click in empty right margin of a short line -> allowed
+        XCTAssertTrue(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: wordBounds,
+            mouseLocation: ScreenPoint(x: 680, y: 710),
+            clickCount: 3
+        ))
+        // Hidden 1x1 Monaco/CodeMirror proxy rect or nil bounds -> allowed
+        XCTAssertTrue(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: ScreenRect(x: 10, y: 10, width: 1, height: 1),
+            mouseLocation: ScreenPoint(x: 600, y: 500),
+            clickCount: 2
+        ))
+        XCTAssertTrue(SelectionGrabEngine.isSelectionBoundsPlausibleForMultiClick(
+            selectionBounds: nil,
+            mouseLocation: ScreenPoint(x: 600, y: 500),
+            clickCount: 2
+        ))
+
+        // 2. End-to-end grabSelection rejects stale selection WITHOUT falling back to synthetic Copy
+        let backend = InMemoryPasteboardBackend(initialChangeCount: 1)
+        let editCopyCount = OSAllocatedUnfairLock(initialState: 0)
+        let keyCopyCount = OSAllocatedUnfairLock(initialState: 0)
+        let staleInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: "staleEarlierWord",
+                selectionBounds: wordBounds,
+                axRole: "AXWebArea",
+                isEditable: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                editCopyCount.withLock { $0 += 1 }
+                await backend.simulateCopy(text: "staleEarlierWord")
+                return true
+            }
+        )
+        let keyPoster = MockKeyEventPoster {
+            keyCopyCount.withLock { $0 += 1 }
+            await backend.simulateCopy(text: "staleEarlierWord")
+            return true
+        }
+        let engine = SelectionGrabEngine(
+            pasteboard: PasteboardController(backend: backend),
+            accessibility: staleInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+
+        let staleResult = try await engine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .iBeam,
+                mouseLocation: ScreenPoint(x: 820, y: 200),
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(staleResult)
+        XCTAssertEqual(editCopyCount.withLock { $0 }, 0)
+        XCTAssertEqual(keyCopyCount.withLock { $0 }, 0)
+
+        // Valid double-click on the actual word still succeeds
+        let validResult = try await engine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .iBeam,
+                mouseLocation: ScreenPoint(x: 190, y: 710),
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertEqual(validResult?.text, "staleEarlierWord")
+        XCTAssertEqual(validResult?.grabStrategy, .accessibility)
+    }
+
+    func testMultiClickOnNonTextCursorBlockedChromeDisabledMenuAndFileCopySuppressesFalseTriggers() async throws {
+        let backend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("User Clipboard".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: backend)
+        let editCopyCount = OSAllocatedUnfairLock(initialState: 0)
+        let keyCopyCount = OSAllocatedUnfairLock(initialState: 0)
+
+        let unconfirmedInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXGroup",
+                isEditable: false,
+                confirmedEmptySelection: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                editCopyCount.withLock { $0 += 1 }
+                await backend.simulateCopy(text: "SidebarRowTitle")
+                return true
+            }
+        )
+        let keyPoster = MockKeyEventPoster {
+            keyCopyCount.withLock { $0 += 1 }
+            await backend.simulateCopy(text: "SidebarRowTitle")
+            return true
+        }
+        let engine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: unconfirmedInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+
+        // 1. Non-text cursor (.arrow / .pointingHand) on .multiClick in AX-capable apps with no AX
+        //    selection must NEVER synthesize fallback Copy (while explicit non-AX overrides keep working).
+        for cursor in [CursorCategory.arrow, .pointingHand] {
+            for bundleID in [
+                "com.google.Chrome",
+                "com.google.antigravity",
+                "com.microsoft.VSCode",
+                "com.apple.Safari",
+                "com.tinyspeck.slackmacgap"
+            ] {
+                let res = try await engine.grabSelection(
+                    trigger: .multiClick,
+                    preferredStrategies: DefaultsStore.defaultGrabOrder,
+                    environment: EnvironmentContext(
+                        bundleIdentifier: bundleID,
+                        cursorCategory: cursor,
+                        initialCursorCategory: cursor,
+                        clickCount: 2
+                    ),
+                    cancellation: CancellationToken()
+                )
+                XCTAssertNil(res, "Non-text cursor \(cursor.rawValue) multiClick with no AX selection in \(bundleID) must not synthesize Copy")
+            }
+        }
+        XCTAssertEqual(editCopyCount.withLock { $0 }, 0)
+        XCTAssertEqual(keyCopyCount.withLock { $0 }, 0)
+
+        // 2. Non-text cursor (.pointingHand) WITH direct AX selection still captures via .accessibility
+        let directLinkInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: "LinkWord",
+                selectionBounds: ScreenRect(x: 200, y: 300, width: 70, height: 18),
+                axRole: "AXLink",
+                capabilities: AccessibilityCapabilities(canCopy: true)
+            )
+        )
+        let directLinkEngine = SelectionGrabEngine(pasteboard: pasteboard, accessibility: directLinkInspector)
+        let linkGrab = try await directLinkEngine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.Chrome",
+                cursorCategory: .pointingHand,
+                mouseLocation: ScreenPoint(x: 230, y: 308),
+                initialCursorCategory: .pointingHand,
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertEqual(linkGrab?.text, "LinkWord")
+        XCTAssertEqual(linkGrab?.grabStrategy, .accessibility)
+
+        // 3. Blocked chrome roles (AXButton, AXImage, AXRadioButton, AXTab) on .multiClick in Chrome
+        //    with selectedText == nil must NOT bypass blockedAXRoles even when Edit->Copy is enabled
+        for blockedRole in ["AXButton", "AXImage", "AXRadioButton", "AXTab"] {
+            let blockedInspector = MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: nil,
+                    axRole: blockedRole,
+                    capabilities: AccessibilityCapabilities(
+                        canCopy: true,
+                        hasEditCopyMenuItem: true,
+                        editCopyMenuItemEnabled: true
+                    )
+                ),
+                onTriggerEditCopy: {
+                    editCopyCount.withLock { $0 += 1 }
+                    await backend.simulateCopy(text: "ChromeButtonFallback")
+                    return true
+                }
+            )
+            let blockedEngine = SelectionGrabEngine(
+                pasteboard: pasteboard,
+                accessibility: blockedInspector,
+                keyPoster: keyPoster
+            )
+            let blockedRes = try await blockedEngine.grabSelection(
+                trigger: .multiClick,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.Chrome",
+                    cursorCategory: .iBeam,
+                    clickCount: 2
+                ),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(blockedRes, "multiClick on \(blockedRole) with no AX selection must be suppressed in Chrome")
+        }
+
+        // 4. Non-browser .multiClick with Edit->Copy explicitly disabled must skip .blindKeyboard
+        let disabledCopyInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXGroup",
+                capabilities: AccessibilityCapabilities(
+                    canCopy: false,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: false
+                )
+            )
+        )
+        let disabledCopyEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: disabledCopyInspector,
+            keyPoster: keyPoster
+        )
+        let disabledCopyRes = try await disabledCopyEngine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .iBeam,
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(disabledCopyRes)
+        XCTAssertEqual(editCopyCount.withLock { $0 }, 0)
+        XCTAssertEqual(keyCopyCount.withLock { $0 }, 0)
+
+        // 5. Single-point hit role preference, ancestor stop at AXWebArea, and confirmed-empty extensions
+        XCTAssertTrue(SystemAccessibilityInspector.shouldPreferSinglePointHitFallback(
+            currentFallbackRole: "AXWebArea",
+            candidateHitRole: "AXButton"
+        ))
+        XCTAssertTrue(SystemAccessibilityInspector.shouldPreferSinglePointHitFallback(
+            currentFallbackRole: "AXWebArea",
+            candidateHitRole: "AXImage"
+        ))
+        XCTAssertFalse(SystemAccessibilityInspector.shouldPreferSinglePointHitFallback(
+            currentFallbackRole: "AXTextField",
+            candidateHitRole: "AXGroup"
+        ))
+
+        // Nested webview AXWebArea (node 1) must stop ancestor walk and NOT steal selection from outer AXWebArea (node 3)
+        let nestedWalkResult: String? = SystemAccessibilityInspector.findSelectionInAncestors(
+            startingAt: 0,
+            maxHops: 16,
+            hasTimeRemaining: { true },
+            parentOf: { idx in idx < 4 ? idx + 1 : nil },
+            roleOf: { idx in
+                switch idx {
+                case 1, 3: return "AXWebArea"
+                case 4: return "AXWindow"
+                default: return "AXGroup"
+                }
+            },
+            extractFrom: { idx in
+                idx == 3 ? "outer-stale-selection" : nil
+            }
+        )
+        XCTAssertNil(nestedWalkResult, "Ancestor walk must stop at enclosing AXWebArea and never steal outer AXWebArea selection")
+
+        // Confirmed-empty recognizes AXWebArea with explicit kAXErrorNoValue and AXStaticText with ""
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXWebArea",
+            selectedRangeLength: nil,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            markerRangeExplicitlyNoValue: true,
+            selectedText: nil,
+            value: nil,
+            isExplicitlyEditable: false
+        )))
+        XCTAssertTrue(SystemAccessibilityInspector.evaluateElementSelectionConfirmedEmpty(.init(
+            role: "AXStaticText",
+            selectedRangeLength: nil,
+            hasMarkerRange: false,
+            markerRangeConfirmedEmpty: false,
+            selectedText: "",
+            value: nil,
+            isExplicitlyEditable: false
+        )))
+
+        // 6. Synthetic Copy yielding a file-object payload (`public.file-url` + filename text) is rejected & restored
+        let fileCopyInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                axRole: "AXGroup",
+                capabilities: AccessibilityCapabilities(
+                    canCopy: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: true
+                )
+            ),
+            onTriggerEditCopy: {
+                await backend.simulateCopy(
+                    text: "README.md",
+                    extraPayloads: [
+                        PasteboardController.fileURLType: Data("file:///Users/test/README.md".utf8)
+                    ]
+                )
+                return true
+            }
+        )
+        let fileCopyEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: fileCopyInspector,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05, pasteboardRestoreDelay: 0.01)
+        )
+        let fileCopyResult = try await fileCopyEngine.grabSelection(
+            trigger: .multiClick,
+            preferredStrategies: [.pasteboard],
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.antigravity",
+                cursorCategory: .iBeam,
+                clickCount: 2
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(fileCopyResult, "Copied file object (public.file-url) must not be treated as selected text")
+        await fileCopyEngine.waitForPendingPasteboardRestores()
+        let restoredClipboard = await pasteboard.readText()
+        XCTAssertEqual(restoredClipboard, "User Clipboard")
+    }
+
+    func testMultiClickRejectsWhitespaceInvisibleNonAXFullLineAndPreventsCopyCascade() async throws {
+        // 1. Rejected .pasteboard payload (empty-selection marker or file-url) must NOT cascade
+        //    into .keyboardCopy / .blindKeyboard and must preserve the original clipboard even
+        //    with a realistic delayed restore window.
+        for useFilePayload in [false, true] {
+            let backend = InMemoryPasteboardBackend(
+                initialItems: [
+                    PasteboardItemSnapshot(payloadsByType: [
+                        PasteboardController.plainTextType: Data("User Clipboard".utf8)
+                    ])
+                ],
+                initialChangeCount: 1
+            )
+            let pasteboard = PasteboardController(backend: backend)
+            let editCopyCount = OSAllocatedUnfairLock(initialState: 0)
+            let keyCopyCount = OSAllocatedUnfairLock(initialState: 0)
+
+            let inspector = MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: nil,
+                    axRole: "AXGroup",
+                    capabilities: AccessibilityCapabilities(
+                        canCopy: true,
+                        hasEditCopyMenuItem: true,
+                        editCopyMenuItemEnabled: true
+                    )
+                ),
+                onTriggerEditCopy: {
+                    editCopyCount.withLock { $0 += 1 }
+                    if useFilePayload {
+                        await backend.simulateCopy(
+                            text: "README.md",
+                            extraPayloads: [
+                                PasteboardController.fileURLType: Data("file:///Users/test/README.md".utf8)
+                            ]
+                        )
+                    } else {
+                        await backend.simulateCopy(
+                            text: "let accidentalLine = true\n",
+                            extraPayloads: [
+                                "vscode-editor-data": Data("{\"isFromEmptySelection\":true}".utf8)
+                            ]
+                        )
+                    }
+                    return true
+                }
+            )
+            let keyPoster = MockKeyEventPoster {
+                keyCopyCount.withLock { $0 += 1 }
+                await backend.simulateCopy(text: "CascadedKeyCopy")
+                return true
+            }
+            let engine = SelectionGrabEngine(
+                pasteboard: pasteboard,
+                accessibility: inspector,
+                keyPoster: keyPoster,
+                configuration: SelectionGrabEngine.Configuration(
+                    pasteboardPollTimeout: 0.05,
+                    pasteboardRestoreDelay: 0.08
+                )
+            )
+            let res = try await engine.grabSelection(
+                trigger: .multiClick,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.antigravity",
+                    cursorCategory: .iBeam,
+                    clickCount: 2
+                ),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(res, "Rejected pasteboard payload (file=\(useFilePayload)) must return nil")
+            XCTAssertEqual(editCopyCount.withLock { $0 }, 1)
+            XCTAssertEqual(
+                keyCopyCount.withLock { $0 },
+                0,
+                "Rejected pasteboard payload must break strategy loop without cascading to keyboardCopy/blindKeyboard"
+            )
+            await engine.waitForPendingPasteboardRestores()
+            let restored = await pasteboard.readText()
+            XCTAssertEqual(restored, "User Clipboard")
+        }
+
+        // 2. Whitespace-only & invisible/attachment characters on .multiClick return nil without synthetic Copy,
+        //    while .drag rejects invisible-only (\u{200B}/\u{FFFC}) yet still allows explicit space drag ("   ").
+        let invisibleBackend = InMemoryPasteboardBackend(initialChangeCount: 1)
+        let invisiblePasteboard = PasteboardController(backend: invisibleBackend)
+        let invisibleEditCopies = OSAllocatedUnfairLock(initialState: 0)
+        let invisibleKeyCopies = OSAllocatedUnfairLock(initialState: 0)
+        let invisibleKeyPoster = MockKeyEventPoster {
+            invisibleKeyCopies.withLock { $0 += 1 }
+            await invisibleBackend.simulateCopy(text: "ShouldNeverRun")
+            return true
+        }
+
+        for emptyLikeText in ["    ", "\n", "\u{200B}", "\u{FFFC}"] {
+            let axInspector = MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: emptyLikeText,
+                    axRole: "AXWebArea",
+                    capabilities: AccessibilityCapabilities(
+                        canCopy: true,
+                        hasEditCopyMenuItem: true,
+                        editCopyMenuItemEnabled: true
+                    )
+                ),
+                onTriggerEditCopy: {
+                    invisibleEditCopies.withLock { $0 += 1 }
+                    await invisibleBackend.simulateCopy(text: "ShouldNeverRun")
+                    return true
+                }
+            )
+            let axEngine = SelectionGrabEngine(
+                pasteboard: invisiblePasteboard,
+                accessibility: axInspector,
+                keyPoster: invisibleKeyPoster
+            )
+            let multiRes = try await axEngine.grabSelection(
+                trigger: .multiClick,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.Chrome",
+                    cursorCategory: .iBeam,
+                    clickCount: 2
+                ),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(multiRes, "multiClick with whitespace/invisible text must return nil")
+        }
+        XCTAssertEqual(invisibleEditCopies.withLock { $0 }, 0)
+        XCTAssertEqual(invisibleKeyCopies.withLock { $0 }, 0)
+
+        for invisibleOnly in ["\u{200B}", "\u{FFFC}"] {
+            let dragEngine = SelectionGrabEngine(
+                pasteboard: invisiblePasteboard,
+                accessibility: MockAccessibilityInspector(
+                    probeResult: AccessibilityProbeResult(selectedText: invisibleOnly, axRole: "AXTextArea")
+                ),
+                keyPoster: invisibleKeyPoster
+            )
+            let dragRes = try await dragEngine.grabSelection(
+                trigger: .drag,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(bundleIdentifier: "com.apple.TextEdit", cursorCategory: .iBeam),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(dragRes, "drag with invisible/attachment-only scalar must return nil")
+        }
+        // Under the unified visible-text rule, pure spaces ("   ") count as no selected text:
+        // `.drag` returns nil, while `.hold` inside an editable field falls back to empty-selection Paste-only context.
+        let spaceDragEngine = SelectionGrabEngine(
+            pasteboard: invisiblePasteboard,
+            accessibility: MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: "   ",
+                    axRole: "AXTextArea",
+                    isEditable: true
+                )
+            )
+        )
+        let spaceDragRes = try await spaceDragEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.apple.TextEdit", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(spaceDragRes, "drag with pure whitespace must be treated as no selected text")
+
+        let spaceHoldRes = try await spaceDragEngine.grabSelection(
+            trigger: .hold,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(bundleIdentifier: "com.apple.TextEdit", cursorCategory: .iBeam),
+            cancellation: CancellationToken()
+        )
+        let spaceHoldCtx = try XCTUnwrap(spaceHoldRes)
+        XCTAssertEqual(spaceHoldCtx.text, "")
+        XCTAssertFalse(spaceHoldCtx.canCopy)
+        XCTAssertFalse(spaceHoldCtx.canCut)
+        XCTAssertTrue(spaceHoldCtx.canPaste)
+
+        // 3. Non-AX code editors (JetBrains, Zed): double-click (clickCount == 2) full-line copy ending
+        //    in "\n" is rejected & clipboard restored, while genuine word double-click and triple-click
+        //    (clickCount == 3) full-line selection succeed.
+        for (bundleID, strategies) in [
+            ("com.jetbrains.intellij", [GrabStrategy.keyboardCopy]),
+            ("dev.zed.zed", DefaultsStore.defaultGrabOrder)
+        ] {
+            let editorBackend = InMemoryPasteboardBackend(
+                initialItems: [
+                    PasteboardItemSnapshot(payloadsByType: [
+                        PasteboardController.plainTextType: Data("User Clipboard".utf8)
+                    ])
+                ],
+                initialChangeCount: 1
+            )
+            let editorPasteboard = PasteboardController(backend: editorBackend)
+            let copyPayload = OSAllocatedUnfairLock(initialState: "    let value = 42\n")
+            let editorInspector = MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: nil,
+                    axRole: "AXGroup",
+                    capabilities: AccessibilityCapabilities(
+                        canCopy: true,
+                        canCut: true,
+                        canPaste: true,
+                        hasEditCopyMenuItem: true,
+                        editCopyMenuItemEnabled: true
+                    )
+                ),
+                onTriggerEditCopy: {
+                    let payload = copyPayload.withLock { $0 }
+                    await editorBackend.simulateCopy(text: payload)
+                    return true
+                }
+            )
+            let editorKeyPoster = MockKeyEventPoster {
+                let payload = copyPayload.withLock { $0 }
+                await editorBackend.simulateCopy(text: payload)
+                return true
+            }
+            let editorEngine = SelectionGrabEngine(
+                pasteboard: editorPasteboard,
+                accessibility: editorInspector,
+                keyPoster: editorKeyPoster,
+                configuration: SelectionGrabEngine.Configuration(
+                    pasteboardPollTimeout: 0.05,
+                    pasteboardRestoreDelay: 0.01
+                )
+            )
+
+            // Double-click empty-selection full-line copy -> rejected
+            let fullLineDouble = try await editorEngine.grabSelection(
+                trigger: .multiClick,
+                preferredStrategies: strategies,
+                environment: EnvironmentContext(
+                    bundleIdentifier: bundleID,
+                    cursorCategory: .iBeam,
+                    clickCount: 2
+                ),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(fullLineDouble, "Double-click full-line trailing-newline copy in \(bundleID) must be rejected")
+            await editorEngine.waitForPendingPasteboardRestores()
+            let restoredAfterReject = await editorPasteboard.readText()
+            XCTAssertEqual(restoredAfterReject, "User Clipboard")
+
+            // Triple-click full-line selection -> allowed
+            let fullLineTriple = try await editorEngine.grabSelection(
+                trigger: .multiClick,
+                preferredStrategies: strategies,
+                environment: EnvironmentContext(
+                    bundleIdentifier: bundleID,
+                    cursorCategory: .iBeam,
+                    clickCount: 3
+                ),
+                cancellation: CancellationToken()
+            )
+            XCTAssertEqual(fullLineTriple?.text, "    let value = 42\n")
+            await editorEngine.waitForPendingPasteboardRestores()
+
+            // Genuine word double-click -> allowed
+            copyPayload.withLock { $0 = "value" }
+            let wordDouble = try await editorEngine.grabSelection(
+                trigger: .multiClick,
+                preferredStrategies: strategies,
+                environment: EnvironmentContext(
+                    bundleIdentifier: bundleID,
+                    cursorCategory: .iBeam,
+                    clickCount: 2
+                ),
+                cancellation: CancellationToken()
+            )
+            XCTAssertEqual(wordDouble?.text, "value")
+            await editorEngine.waitForPendingPasteboardRestores()
+        }
     }
 }

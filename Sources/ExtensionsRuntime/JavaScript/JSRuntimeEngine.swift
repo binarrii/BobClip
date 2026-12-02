@@ -1300,10 +1300,15 @@ private final class ExecutionSession: @unchecked Sendable {
             let beforeStr = item.objectForKeyedSubscript("before")?.toString()
             let beforeHook = beforeStr.flatMap(BeforeHook.init(configValue:)) ?? baseAction.beforeHook
 
-            var requirements: [RequirementSpec] = []
+            var requirements: [RequirementSpec] = [.keyword(.text)]
             if let reqVal = item.objectForKeyedSubscript("requirements"), reqVal.isArray,
                let reqStrings = reqVal.toArray() as? [String] {
                 requirements = reqStrings.compactMap(RequirementSpec.init(rawValue:))
+                if !requirements.contains(.keyword(.text)) {
+                    requirements.insert(.keyword(.text), at: 0)
+                }
+            } else if let mutatingReq = ExtensionParser.defaultMutatingRequirement(beforeHook: beforeHook, afterHook: afterHook) {
+                requirements.append(mutatingReq)
             }
 
             // Nested submenu (`actions` or `submenu` array on item)

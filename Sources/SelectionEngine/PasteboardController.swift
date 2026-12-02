@@ -1,12 +1,20 @@
 import AppKit
 import BobClipCore
 import Foundation
+import os
 
 /// Low-level abstraction over a system or mock pasteboard for headless testability.
 public protocol PasteboardBackend: Sendable {
     func changeCount() async -> Int
     func readItems() async -> [PasteboardItemSnapshot]
     func writeItems(_ items: [PasteboardItemSnapshot]) async
+    func hasItems() async -> Bool
+}
+
+public extension PasteboardBackend {
+    func hasItems() async -> Bool {
+        !(await readItems().isEmpty)
+    }
 }
 
 /// Live AppKit `NSPasteboard.general` backend dispatching pasteboard operations onto `@MainActor`.
@@ -66,6 +74,15 @@ public final class SystemPasteboardBackend: PasteboardBackend, Sendable {
             }
         }
     }
+
+    public func hasItems() async -> Bool {
+        await MainActor.run {
+            guard let nsItems = NSPasteboard.general.pasteboardItems, !nsItems.isEmpty else {
+                return false
+            }
+            return nsItems.contains { !$0.types.isEmpty }
+        }
+    }
 }
 
 /// Thread-safe in-memory pasteboard backend for headless unit tests.
@@ -89,6 +106,10 @@ public actor InMemoryPasteboardBackend: PasteboardBackend {
     public func writeItems(_ items: [PasteboardItemSnapshot]) async {
         self.items = items
         self.currentChangeCount += 1
+    }
+
+    public func hasItems() async -> Bool {
+        items.contains { !$0.payloadsByType.isEmpty }
     }
 
     /// Simulates an external application placing text/rich data onto the pasteboard (e.g. after Cmd+C).
@@ -126,11 +147,29 @@ public final class PasteboardController: PasteboardControlling, Sendable {
     public static let rtfType = NSPasteboard.PasteboardType.rtf.rawValue
     public static let rtfdType = NSPasteboard.PasteboardType.rtfd.rawValue
     public static let webArchiveType = "com.apple.webarchive"
+    public static let fileURLType = NSPasteboard.PasteboardType.fileURL.rawValue
+    public static let legacyFilenamesType = "NSFilenamesPboardType"
 
     private let backend: any PasteboardBackend
+    private let pendingRestore = OSAllocatedUnfairLock<(expectedChangeCount: Int, snapshot: PasteboardSnapshot)?>(initialState: nil)
 
     public init(backend: any PasteboardBackend = SystemPasteboardBackend.shared) {
         self.backend = backend
+    }
+
+    /// Records a pre-grab pasteboard snapshot scheduled for delayed restoration so `hasContent()`
+    /// reflects the user's actual clipboard rather than the transient `Cmd+C` grab payload.
+    public func markPendingRestore(snapshot: PasteboardSnapshot, expectedChangeCount: Int) {
+        pendingRestore.withLock { $0 = (expectedChangeCount, snapshot) }
+    }
+
+    /// Clears a previously recorded pending restore if its expected change count still matches.
+    public func clearPendingRestore(expectedChangeCount: Int) {
+        pendingRestore.withLock { state in
+            if state?.expectedChangeCount == expectedChangeCount {
+                state = nil
+            }
+        }
     }
 
     public func snapshot() async -> PasteboardSnapshot {
@@ -140,12 +179,14 @@ public final class PasteboardController: PasteboardControlling, Sendable {
     }
 
     public func restore(_ snapshot: PasteboardSnapshot) async {
+        pendingRestore.withLock { $0 = nil }
         await backend.writeItems(snapshot.items)
     }
 
     /// Restores `snapshot` only if the pasteboard has not been modified externally since `expectedChangeCount`.
     @discardableResult
     public func restoreIfUnchanged(_ snapshot: PasteboardSnapshot, expectedChangeCount: Int) async -> Bool {
+        defer { clearPendingRestore(expectedChangeCount: expectedChangeCount) }
         let current = await backend.changeCount()
         guard current == expectedChangeCount else {
             return false
@@ -154,8 +195,98 @@ public final class PasteboardController: PasteboardControlling, Sendable {
         return true
     }
 
+    public func hasContent() async -> Bool {
+        let current = await backend.changeCount()
+        if let pending = pendingRestore.withLock({ $0 }) {
+            if pending.expectedChangeCount == current {
+                return pending.snapshot.items.contains { !$0.payloadsByType.isEmpty }
+            }
+            // Clipboard changed externally; stale pending snapshot no longer applies.
+            pendingRestore.withLock { state in
+                if state?.expectedChangeCount == pending.expectedChangeCount {
+                    state = nil
+                }
+            }
+        }
+        return await backend.hasItems()
+    }
+
+    /// Returns `true` when the user's effective clipboard (respecting any scheduled pre-grab
+    /// pasteboard restore) yields at least one visible, non-whitespace character.
+    public func hasVisibleText() async -> Bool {
+        let current = await backend.changeCount()
+        if let pending = pendingRestore.withLock({ $0 }) {
+            if pending.expectedChangeCount == current {
+                guard let text = extractText(from: pending.snapshot.items) else {
+                    return false
+                }
+                return SelectionContext.containsVisibleText(text)
+            }
+            pendingRestore.withLock { state in
+                if state?.expectedChangeCount == pending.expectedChangeCount {
+                    state = nil
+                }
+            }
+        }
+        let items = await backend.readItems()
+        guard let text = extractText(from: items) else {
+            return false
+        }
+        return SelectionContext.containsVisibleText(text)
+    }
+
+    private static let emptySelectionMarkersUTF8: [Data] = [
+        Data("\"isFromEmptySelection\":true".utf8),
+        Data("\"isFromEmptySelection\": true".utf8)
+    ]
+    private static let emptySelectionMarkersUTF16LE: [Data] = [
+        "\"isFromEmptySelection\":true".data(using: .utf16LittleEndian),
+        "\"isFromEmptySelection\": true".data(using: .utf16LittleEndian)
+    ].compactMap { $0 }
+
+    /// Detects editor-specific pasteboard metadata indicating that a synthetic Copy (`Cmd+C`)
+    /// copied the current line with NO text selected (e.g., VS Code / Antigravity / Cursor /
+    /// Windsurf `vscode-editor-data` / `org.chromium.web-custom-data` `"isFromEmptySelection":true`,
+    /// or Sublime Text `com.sublimetext.fullLine`).
+    public func hasEmptySelectionCopyMarker() async -> Bool {
+        let items = await backend.readItems()
+        for item in items {
+            for (rawType, data) in item.payloadsByType {
+                if rawType == "com.sublimetext.fullLine" {
+                    return true
+                }
+                if rawType == "vscode-editor-data"
+                    || rawType == "org.chromium.web-custom-data"
+                    || rawType.hasPrefix("dyn.") {
+                    if Self.emptySelectionMarkersUTF8.contains(where: { data.range(of: $0) != nil })
+                        || Self.emptySelectionMarkersUTF16LE.contains(where: { data.range(of: $0) != nil }) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Detects pasteboard payloads representing copied file/folder objects (e.g. Finder,
+    /// VS Code / Antigravity Explorer, or Xcode Navigator) rather than selected text.
+    public func hasFileObjectPayload() async -> Bool {
+        let items = await backend.readItems()
+        for item in items {
+            if item.payloadsByType[Self.fileURLType] != nil
+                || item.payloadsByType[Self.legacyFilenamesType] != nil {
+                return true
+            }
+        }
+        return false
+    }
+
     public func readText() async -> String? {
         let items = await backend.readItems()
+        return extractText(from: items)
+    }
+
+    private func extractText(from items: [PasteboardItemSnapshot]) -> String? {
         guard !items.isEmpty else { return nil }
 
         var collected: [String] = []

@@ -105,6 +105,13 @@ public final class IconPickerViewModel: ObservableObject {
         return Self.curatedSFSymbols.filter { $0.lowercased().contains(query) }
     }
 
+    public func renderImmediateSymbolPreview(named symbolName: String, pointSize: CGFloat = 22) -> NSImage? {
+        renderer.renderImmediateNSImage(
+            ParsedIconSpecifier(specifier: .symbol(name: symbolName)),
+            pointSize: pointSize
+        )
+    }
+
     public var currentParsedSpecifier: ParsedIconSpecifier {
         let modifiers = IconModifier(
             shape: shape,
@@ -407,9 +414,19 @@ public struct IconPickerView: View {
                             viewModel.selectedSymbolName = symbolName
                         } label: {
                             VStack(spacing: 4) {
-                                Image(systemName: symbolName)
-                                    .font(.system(size: 20))
-                                    .frame(height: 26)
+                                if IconRenderer.isCustomRenderedSymbol(symbolName),
+                                   let customImage = viewModel.renderImmediateSymbolPreview(named: symbolName, pointSize: 22) {
+                                    Image(nsImage: customImage)
+                                        .renderingMode(.template)
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(width: 22, height: 22)
+                                        .frame(height: 26)
+                                } else {
+                                    Image(systemName: symbolName)
+                                        .font(.system(size: 20))
+                                        .frame(height: 26)
+                                }
                                 Text(symbolName)
                                     .font(.system(size: 9))
                                     .lineLimit(1)

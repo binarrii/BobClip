@@ -107,4 +107,50 @@ final class RequirementSpecTests: XCTestCase {
         let decoded = try JSONDecoder().decode([RequirementSpec].self, from: data)
         XCTAssertEqual(decoded, specs)
     }
+
+    func testCopyAndCutRequireNonEmptyTextWhilePasteAllowsEmptySelection() {
+        let emptyEditableContext = SelectionContext(
+            text: "",
+            canCopy: true,
+            canCut: true,
+            canPaste: true
+        )
+        XCTAssertFalse(RequirementSpec.keyword(.copy).isSatisfied(by: emptyEditableContext))
+        XCTAssertFalse(RequirementSpec.keyword(.cut).isSatisfied(by: emptyEditableContext))
+        XCTAssertTrue(RequirementSpec.keyword(.paste).isSatisfied(by: emptyEditableContext))
+        XCTAssertFalse(RequirementSpec.keyword(.text).isSatisfied(by: emptyEditableContext))
+
+        let whitespaceSelection = SelectionContext(
+            text: "   ",
+            canCopy: true,
+            canCut: true,
+            canPaste: true
+        )
+        XCTAssertFalse(RequirementSpec.keyword(.copy).isSatisfied(by: whitespaceSelection))
+        XCTAssertFalse(RequirementSpec.keyword(.cut).isSatisfied(by: whitespaceSelection))
+        XCTAssertTrue(RequirementSpec.keyword(.paste).isSatisfied(by: whitespaceSelection))
+        XCTAssertFalse(RequirementSpec.keyword(.text).isSatisfied(by: whitespaceSelection))
+
+        let invisibleSelection = SelectionContext(
+            text: "\u{200B}\u{FFFC}",
+            canCopy: true,
+            canCut: true,
+            canPaste: true
+        )
+        XCTAssertFalse(RequirementSpec.keyword(.copy).isSatisfied(by: invisibleSelection))
+        XCTAssertFalse(RequirementSpec.keyword(.cut).isSatisfied(by: invisibleSelection))
+        XCTAssertTrue(RequirementSpec.keyword(.paste).isSatisfied(by: invisibleSelection))
+        XCTAssertFalse(RequirementSpec.keyword(.text).isSatisfied(by: invisibleSelection))
+
+        let visibleSelection = SelectionContext(
+            text: "hello",
+            canCopy: true,
+            canCut: true,
+            canPaste: true
+        )
+        XCTAssertTrue(RequirementSpec.keyword(.copy).isSatisfied(by: visibleSelection))
+        XCTAssertTrue(RequirementSpec.keyword(.cut).isSatisfied(by: visibleSelection))
+        XCTAssertTrue(RequirementSpec.keyword(.paste).isSatisfied(by: visibleSelection))
+        XCTAssertTrue(RequirementSpec.keyword(.text).isSatisfied(by: visibleSelection))
+    }
 }

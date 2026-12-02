@@ -134,6 +134,13 @@ public struct MacOSServicePerformer: ServicePerforming, Sendable {
 
 public protocol FileRevealing: Sendable {
     func revealFile(at url: URL) async throws
+    func fileExists(atPath path: String) -> Bool
+}
+
+public extension FileRevealing {
+    func fileExists(atPath path: String) -> Bool {
+        FileManager.default.fileExists(atPath: path)
+    }
 }
 
 public struct MacOSFileRevealer: FileRevealing, Sendable {

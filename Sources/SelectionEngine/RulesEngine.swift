@@ -51,9 +51,20 @@ public enum BuiltInPolicyCatalog: Sendable {
         "AXToolbar",
         "AXSplitter",
         "AXTabGroup",
+        "AXTab",
         "AXDisclosureTriangle",
         "AXBusyIndicator",
-        "AXProgressIndicator"
+        "AXProgressIndicator",
+        "AXImage",
+        "AXRadioButton",
+        "AXPopUpButton",
+        "AXMenuButton",
+        "AXIncrementor",
+        "AXColorWell",
+        "AXGrowArea",
+        "AXRuler",
+        "AXRulerMarker",
+        "AXMatte"
     ]
 
     /// Chromium-based browsers that lazily populate their accessibility tree when
@@ -275,6 +286,42 @@ public enum BuiltInPolicyCatalog: Sendable {
         "com.apple.books"
     ]
 
+    /// Terminal emulator bundle IDs where text selections represent read-only scrollback output
+    /// (Cut is always disabled; Paste is suppressed during text selection and allowed only on
+    /// empty-selection triggers such as Hold or Manual hotkey).
+    public static let terminalBundleIDs: Set<String> = [
+        "com.apple.terminal",
+        "com.googlecode.iterm2",
+        "com.mitchellh.ghostty",
+        "dev.warp.warp-stable",
+        "dev.warp.warp-preview",
+        "net.kovidgoyal.kitty",
+        "org.alacritty",
+        "io.alacritty",
+        "com.github.wez.wezterm",
+        "co.zeit.hyper",
+        "com.raphaelamorim.rio",
+        "com.termius-dmg.mac"
+    ]
+
+    /// Custom-rendered code editors that do not expose standard Accessibility editable input
+    /// attributes (`AXTextArea` / settable `AXValue`) and may fall back to I-Beam cursor + menu state.
+    public static let nonAXCodeEditorBundleIDs: Set<String> = [
+        "com.sublimetext.4",
+        "com.sublimetext.3",
+        "com.sublimetext.2",
+        "dev.zed.zed",
+        "dev.zed.zed-preview",
+        "com.macromates.textmate",
+        "com.macromates.textmate.preview",
+        "com.barebones.bbedit",
+        "com.google.android.studio"
+    ]
+
+    public static let nonAXCodeEditorPrefixes: [String] = [
+        "com.jetbrains."
+    ]
+
     // MARK: - Queries
 
     public static func isKnownBrowser(bundleIdentifier: String?) -> Bool {
@@ -303,8 +350,21 @@ public enum BuiltInPolicyCatalog: Sendable {
         guard let normalized = normalize(bundleIdentifier) else { return false }
         return isKnownBrowser(bundleIdentifier: normalized)
             || isElectronApp(bundleIdentifier: normalized)
+            || isTerminalApp(bundleIdentifier: normalized)
+            || isNonAXCodeEditor(bundleIdentifier: normalized)
             || lenientSelectBundleIDs.contains(normalized)
             || lenientSelectPrefixes.contains { normalized.hasPrefix($0) }
+    }
+
+    public static func isTerminalApp(bundleIdentifier: String?) -> Bool {
+        guard let normalized = normalize(bundleIdentifier) else { return false }
+        return terminalBundleIDs.contains(normalized)
+    }
+
+    public static func isNonAXCodeEditor(bundleIdentifier: String?) -> Bool {
+        guard let normalized = normalize(bundleIdentifier) else { return false }
+        return nonAXCodeEditorBundleIDs.contains(normalized)
+            || nonAXCodeEditorPrefixes.contains { normalized.hasPrefix($0) }
     }
 
     public static func isPlainTextOrCodeApp(bundleIdentifier: String?) -> Bool {

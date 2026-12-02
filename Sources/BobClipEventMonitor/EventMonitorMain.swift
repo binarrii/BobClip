@@ -614,20 +614,20 @@ private final class HelperGestureTracker: @unchecked Sendable {
             state.activeHoldGeneration = nil
             guard state.isMouseDown else { return nil }
             state.isMouseDown = false
-            if state.holdFired { return nil }
 
             let config = state.config
+            let downLocation = state.downLocation
+            let dist = max(
+                state.maxDistance,
+                hypot(location.x - downLocation.x, location.y - downLocation.y)
+            )
+            if state.holdFired && !(state.sawDrag && dist >= 4.0) { return nil }
             if !config.requiredModifiers.isEmpty && !modifiers.contains(config.requiredModifiers) {
                 return nil
             }
 
             let effectiveBundle = bundleIdentifier ?? state.downBundleIdentifier
-            let downLocation = state.downLocation
             let effectiveInitialCursor: CursorCategory? = state.sawIBeamDuringDrag ? .iBeam : state.downCursorCategory
-            let dist = max(
-                state.maxDistance,
-                hypot(location.x - downLocation.x, location.y - downLocation.y)
-            )
             let elapsed = max(0, now - state.downTimestamp)
 
             // Window-drag suppression: only apply to drag gestures on the same window/app.

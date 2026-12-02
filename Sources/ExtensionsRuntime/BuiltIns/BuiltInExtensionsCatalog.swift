@@ -186,6 +186,7 @@ public enum BuiltInExtensionsCatalog: Sendable {
             kind: .builtIn(.paste),
             requirements: [.keyword(.paste)],
             restorePasteboard: true,
+            isDynamic: true,
             metadata: [
                 ActionDefinition.isPrimaryMetadataKey: "true",
                 ActionDefinition.shiftTitleMetadataKey: "Paste Plain"
@@ -280,7 +281,8 @@ public enum BuiltInExtensionsCatalog: Sendable {
             icon: defaultIcon,
             kind: .builtIn(.revealFile),
             requirements: [.keyword(.path)],
-            restorePasteboard: true
+            restorePasteboard: true,
+            isDynamic: true
         )
         return ExtensionPackageSummary(
             id: revealFileIdentifier,
@@ -410,19 +412,45 @@ public enum BuiltInExtensionsCatalog: Sendable {
         services: RuntimeSystemServices = RuntimeSystemServices()
     ) async -> [ActionDefinition] {
         switch extensionIdentifier {
+        case cutIdentifier:
+            guard context.canCut, context.hasVisibleText else {
+                return []
+            }
+            return cutPackage.actions
+
+        case pasteIdentifier:
+            guard context.canPaste else {
+                return []
+            }
+            if let pasteboard = services.pasteboard {
+                guard await pasteboard.hasVisibleText() else {
+                    return []
+                }
+            }
+            return pastePackage.actions
+
         case dictionaryIdentifier:
-            guard let term = cleanedDictionaryTerm(from: context.text),
+            guard context.hasVisibleText,
+                  let term = cleanedDictionaryTerm(from: context.text),
                   services.dictionaryLookup.hasDefinition(for: term) else {
                 return []
             }
             return dictionaryPackage.actions
 
         case openLinkIdentifier:
+            guard context.hasVisibleText else { return [] }
             let urls = deduplicatedOpenLinks(from: context.extracted)
             guard !urls.isEmpty else { return [] }
             return openLinkPackage.actions
 
+        case revealFileIdentifier:
+            guard context.hasVisibleText else { return [] }
+            let existing = existingFilesystemPaths(from: context.extracted, fileRevealer: services.fileRevealer)
+            guard !existing.isEmpty else { return [] }
+            return revealFilePackage.actions
+
         case spellingIdentifier:
+            guard context.hasVisibleText, context.canPaste else { return [] }
             let items = await spellingSuggestions(for: context, options: options, services: services)
             guard !items.isEmpty else { return [] }
             var submenuAction = spellingPackage.actions[0]
@@ -434,11 +462,29 @@ public enum BuiltInExtensionsCatalog: Sendable {
             return [submenuAction]
 
         default:
+            guard context.hasVisibleText else { return [] }
             guard let pkg = package(forIdentifier: extensionIdentifier) else { return [] }
             return pkg.actions.filter { action in
                 action.requirements.allSatisfy { $0.isSatisfied(by: context, optionValues: options) }
             }
         }
+    }
+
+    /// Expands tilde paths from `extracted.paths` and returns unique paths that actually exist on disk.
+    public static func existingFilesystemPaths(
+        from extracted: ExtractedData,
+        fileRevealer: any FileRevealing = MacOSFileRevealer()
+    ) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        for raw in extracted.paths where !raw.isEmpty {
+            let expanded = NSString(string: raw).expandingTildeInPath
+            guard !expanded.isEmpty, seen.insert(expanded).inserted else { continue }
+            if fileRevealer.fileExists(atPath: expanded) {
+                result.append(expanded)
+            }
+        }
+        return result
     }
 
     /// Computes clean-room Dictionary lookup term (trimming whitespace and Unicode punctuation, max 400 chars).
@@ -581,7 +627,8 @@ public enum BuiltInExtensionsCatalog: Sendable {
                         ActionDefinition.replacementTextMetadataKey: guess,
                         ActionDefinition.targetWordRangeLocationKey: String(group.result.location),
                         ActionDefinition.targetWordRangeLengthKey: String(group.result.length),
-                        ActionDefinition.languageCodeMetadataKey: group.language
+                        ActionDefinition.languageCodeMetadataKey: group.language,
+                        ActionDefinition.showAsTextMetadataKey: "true"
                     ]
                 ))
             }
@@ -818,7 +865,9 @@ public enum BuiltInExtensionsCatalog: Sendable {
         }
 
         if action.extensionIdentifier == revealFileIdentifier || builtInKind == .revealFile {
-            guard let rawPath = context.extracted.paths.first, !rawPath.isEmpty else {
+            let existingFirst = existingFilesystemPaths(from: context.extracted, fileRevealer: services.fileRevealer).first
+            let fallbackFirst = context.extracted.paths.first.map { NSString(string: $0).expandingTildeInPath }
+            guard let expanded = existingFirst ?? fallbackFirst, !expanded.isEmpty else {
                 await host.showFeedback(.failureCross(message: "No file path found"))
                 return ActionExecutionResult(
                     succeeded: false,
@@ -826,7 +875,6 @@ public enum BuiltInExtensionsCatalog: Sendable {
                     errorMessage: "No file path detected in selection."
                 )
             }
-            let expanded = NSString(string: rawPath).expandingTildeInPath
             let fileURL = URL(fileURLWithPath: expanded)
             try await services.fileRevealer.revealFile(at: fileURL)
             await host.showFeedback(.successTick(message: nil))
