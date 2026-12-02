@@ -480,6 +480,8 @@ for (const m of catalogs) {
   const runtimePayload = {
     locale: m.id,
     readyChip: rs.readyChip,
+    videoPause: m.video_pause,
+    videoPlay: m.video_play,
     samples: rs.samples,
     heroActions: rs.heroActions,
     actionLabels: {

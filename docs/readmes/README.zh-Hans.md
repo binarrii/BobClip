@@ -6,6 +6,14 @@
 
 <a href="https://ko-fi.com/angelasimmons"><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.ko-fi.com/cdn/kofi3.png?v=3"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=3" height="36" alt="Buy Me a Coffee at ko-fi.com"></picture></a>
 
+<p align="center">
+  <a href="https://bobclip.skyviiew.com/zh-CN/">
+    <img src="../assets/builtin-actions-demo.gif" width="840" alt="BobClip 内置动作演示">
+  </a>
+  <br>
+  <sub>全部 8 项内置动作、NextAI 翻译与修饰键快捷变体演示 —— <a href="https://bobclip.skyviiew.com/zh-CN/">前往官网观看 60fps 超清可跳选演示 ↗</a></sub>
+</p>
+
 ## 主要特性
 
 - **原生划词弹出栏**：选中文本后自动在选区上方/下方弹出浮动工具栏（支持双击选词、拖拽划词、Shift+点击、长按以及浏览器地址栏等触发手势）。

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "render:demo": "node scripts/render-demo-video.mjs",
     "dev": "npm run build && wrangler dev",
     "check": "npm run build && node scripts/check.mjs",
     "check:deploy": "npm run build && wrangler deploy --dry-run",

@@ -120,6 +120,13 @@ for (const entry of locales) {
     assert.ok(fs.existsSync(new URL(localPath.slice(1), root)), `${locale}: missing asset ${target.pathname}`);
   }
 
+  // Verify Hero dual-tab video showcase (Video Demo default first tab + 9 action chapter pills)
+  assert.ok(html.includes('id="hero-tab-video" aria-selected="true"'), `${locale}: hero-tab-video must be default selected`);
+  assert.ok(html.includes('id="hero-tab-interactive" aria-selected="false"'), `${locale}: missing hero-tab-interactive`);
+  assert.ok(html.includes('src="/media/builtin-actions-demo.mp4?v=2"'), `${locale}: missing hero demo video source`);
+  assert.ok(html.includes('poster="/media/builtin-actions-poster.jpg"'), `${locale}: missing hero demo video poster`);
+  assert.equal((html.match(/class="bc-chapter-pill/g) ?? []).length, 9, `${locale}: expected 9 video chapter pills`);
+
   // Verify About website & GitHub links inside Studio and Ko-fi widget integration
   assert.ok(html.includes('href="https://bobclip.skyviiew.com/"'), `${locale}: missing About website link`);
   assert.ok(html.includes('href="https://github.com/binarrii/BobClip"'), `${locale}: missing GitHub link`);
@@ -165,6 +172,8 @@ for (const entry of locales) {
 }
 
 assert.equal((sitemap.match(/<url>/g) ?? []).length, locales.length);
+assert.ok(fs.statSync(new URL('media/builtin-actions-demo.mp4', root)).size > 50_000, 'builtin-actions-demo.mp4 missing or too small');
+assert.ok(fs.statSync(new URL('media/builtin-actions-poster.jpg', root)).size > 5_000, 'builtin-actions-poster.jpg missing or too small');
 assert.equal((sitemap.match(/<lastmod>/g) ?? []).length, locales.length);
 assert.ok(sitemap.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'));
 const robotsTxt = fs.readFileSync(new URL('robots.txt', root), 'utf8');
@@ -217,3 +226,44 @@ assert.equal(checkNavigation('/', 'zh-CN', saved).replaced, undefined);
 assert.equal(checkNavigation('/?lang=system', 'es-ES', saved).replaced, origin + '/es/');
 assert.ok(!saved.has(storageKey));
 console.log('PASS language routing & preference persistence');
+
+// Verify Worker RFC 9110 byte-range support for /media/*.mp4
+const { default: worker } = await import('../src/worker.mjs');
+const samplePayload = new Uint8Array(1024);
+for (let i = 0; i < samplePayload.length; i++) samplePayload[i] = i % 251;
+const mockEnv = {
+  ASSETS: {
+    async fetch() {
+      return new Response(samplePayload.slice(), {
+        status: 200,
+        headers: { 'Content-Type': 'video/mp4', ETag: '"test-etag"' },
+      });
+    },
+  },
+};
+const fullRes = await worker.fetch(new Request(`${origin}/media/builtin-actions-demo.mp4?v=2`), mockEnv);
+assert.equal(fullRes.status, 200);
+assert.equal(fullRes.headers.get('Accept-Ranges'), 'bytes');
+assert.equal(fullRes.headers.get('Content-Length'), '1024');
+assert.equal((await fullRes.arrayBuffer()).byteLength, 1024);
+
+const partialRes = await worker.fetch(
+  new Request(`${origin}/media/builtin-actions-demo.mp4?v=2`, { headers: { Range: 'bytes=100-199' } }),
+  mockEnv,
+);
+assert.equal(partialRes.status, 206);
+assert.equal(partialRes.headers.get('Accept-Ranges'), 'bytes');
+assert.equal(partialRes.headers.get('Content-Range'), 'bytes 100-199/1024');
+assert.equal(partialRes.headers.get('Content-Length'), '100');
+const partialBytes = new Uint8Array(await partialRes.arrayBuffer());
+assert.equal(partialBytes.byteLength, 100);
+assert.equal(partialBytes[0], 100);
+assert.equal(partialBytes[99], 199);
+
+const invalidRangeRes = await worker.fetch(
+  new Request(`${origin}/media/builtin-actions-demo.mp4?v=2`, { headers: { Range: 'bytes=2000-2500' } }),
+  mockEnv,
+);
+assert.equal(invalidRangeRes.status, 416);
+assert.equal(invalidRangeRes.headers.get('Content-Range'), 'bytes */1024');
+console.log('PASS Worker 206 Partial Content byte-range handling');

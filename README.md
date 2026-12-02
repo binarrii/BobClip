@@ -6,6 +6,14 @@
 
 <a href="https://ko-fi.com/angelasimmons"><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.ko-fi.com/cdn/kofi3.png?v=3"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=3" height="36" alt="Buy Me a Coffee at ko-fi.com"></picture></a>
 
+<p align="center">
+  <a href="https://bobclip.skyviiew.com/">
+    <img src="docs/assets/builtin-actions-demo.gif" width="840" alt="BobClip Built-in Actions Demo">
+  </a>
+  <br>
+  <sub>All 8 built-in actions, NextAI Translator &amp; modifier shortcuts in action — <a href="https://bobclip.skyviiew.com/">watch the 60fps interactive showcase on bobclip.skyviiew.com ↗</a></sub>
+</p>
+
 ## Key Features
 
 - **Native Selection Popup Bar**: Automatically displays a floating action bar above or below selected text across macOS apps (supporting double-click word selection, drag selection, Shift+click, press-and-hold, and browser address bar triggers).

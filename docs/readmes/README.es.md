@@ -6,6 +6,14 @@
 
 <a href="https://ko-fi.com/angelasimmons"><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.ko-fi.com/cdn/kofi3.png?v=3"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=3" height="36" alt="Buy Me a Coffee at ko-fi.com"></picture></a>
 
+<p align="center">
+  <a href="https://bobclip.skyviiew.com/es/">
+    <img src="../assets/builtin-actions-demo.gif" width="840" alt="Demostración de acciones integradas de BobClip">
+  </a>
+  <br>
+  <sub>Las 8 acciones integradas, NextAI Translator y atajos con modificadores — <a href="https://bobclip.skyviiew.com/es/">ver la demostración interactiva a 60 fps en bobclip.skyviiew.com ↗</a></sub>
+</p>
+
 ## Características principales
 
 - **Barra emergente nativa al seleccionar texto**: Muestra automáticamente una barra flotante encima o debajo del texto seleccionado en cualquier aplicación de macOS (compatible con doble clic, arrastre, Mayús+clic, pulsación prolongada y barra de direcciones del navegador).

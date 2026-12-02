@@ -141,66 +141,97 @@
           <p class="hero__proof">Compatible con Mac con Apple silicon e Intel desde GitHub Releases.</p>
         </div>
 
-        <div class="hero__art span-6 start-7" data-fx="gradient-mesh" data-fx-seed="37" data-fx-palette='{"bg":"#1a2824","surface":"#243631","ink":"#e3e2da","accent":"#9fc7b8"}'>
-          <div class="ly-piece ly-piece--main d-win ui" aria-label="Barra interactiva de BobClip sobre un editor de texto">
-            <div class="d-win__bar">
-              <span class="d-win__dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span>Borrador.md — Vista previa de BobClip</span>
+        <div class="hero__art hero__art--tabbed span-6 start-7" data-fx="gradient-mesh" data-fx-seed="37" data-fx-palette='{"bg":"#1a2824","surface":"#243631","ink":"#e3e2da","accent":"#9fc7b8"}'>
+          <div class="bc-hero-switch">
+            <div class="bc-hero-tabs" role="tablist" aria-label="Modo de vista previa principal">
+              <button type="button" role="tab" id="hero-tab-video" aria-selected="true" aria-controls="hero-panel-video">Vídeo de acciones</button>
+              <button type="button" role="tab" id="hero-tab-interactive" aria-selected="false" aria-controls="hero-panel-interactive" tabindex="-1">Prueba interactiva</button>
             </div>
-            <div class="d-win__body bc-editor-body">
-              <div class="d-side" aria-hidden="true">
-                <span class="is-on"><i></i>Texto</span>
-                <span><i></i>Enlace</span>
-                <span><i></i>Código</span>
-              </div>
-              <div class="d-main bc-editor-main">
-                <div class="d-tabs" role="group" aria-label="Ejemplos de texto seleccionado">
-                  <button type="button" class="bc-sample-btn is-on" data-sample="prose" aria-pressed="true">Texto</button>
-                  <button type="button" class="bc-sample-btn" data-sample="url" aria-pressed="false">Enlace</button>
-                  <button type="button" class="bc-sample-btn" data-sample="snippet" aria-pressed="false">Código</button>
-                </div>
+            <button type="button" class="bc-video-ctrl" id="hero-video-toggle" aria-label="Pausar" title="Pausar" aria-pressed="false">
+              <svg class="bc-video-ctrl__pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3" width="3.2" height="10" rx="1" fill="currentColor"/><rect x="9.3" y="3" width="3.2" height="10" rx="1" fill="currentColor"/></svg>
+              <svg class="bc-video-ctrl__play" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="M4.2 3.2a1 1 0 0 1 1.5-.86l7.5 4.8a1 1 0 0 1 0 1.72l-7.5 4.8A1 1 0 0 1 4.2 12.8V3.2Z" fill="currentColor"/></svg>
+              <span class="bc-video-ctrl__label">Pausar</span>
+            </button>
+          </div>
 
-                <div class="bc-popup-stage">
-                  <div class="bc-popup" role="toolbar" focusgroup="toolbar wrap" aria-label="Acciones de selección de BobClip" aria-controls="hero-sample-text">
-                    <button type="button" class="bc-popup__btn" data-hero-action="copy" aria-label="Copiar" title="Copiar">
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5V3.5A1.5 1.5 0 0 1 4.5 2h7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-                    </button>
-                    <button type="button" class="bc-popup__btn" data-hero-action="plain" aria-label="Texto plano" title="Texto plano">
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M8 4v9M5.5 13h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                    </button>
-                    <button type="button" class="bc-popup__btn" data-hero-action="search" aria-label="Buscar" title="Buscar">
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10 10 3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                    </button>
-                    <button type="button" class="bc-popup__btn" data-hero-action="lookup" aria-label="Diccionario" title="Diccionario">
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3h4A1.5 1.5 0 0 1 9 4.5V13a1.5 1.5 0 0 0-1.5-1.5h-4zm9 0h-4A1.5 1.5 0 0 0 7 4.5V13a1.5 1.5 0 0 1 1.5-1.5h4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-                    </button>
-                    <button type="button" class="bc-popup__btn" data-hero-action="open" aria-label="Abrir enlace" title="Abrir enlace">
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5 13 3m0 0H8.5M13 3v4.5M12 10v2a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V5.5A1.5 1.5 0 0 1 4 4h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                    <button type="button" class="bc-popup__btn" data-hero-action="translate" aria-label="Traducir" title="Traducir">
-                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-                    </button>
-                    <span class="bc-popup__caret" aria-hidden="true"></span>
-                  </div>
-
-                  <p class="bc-doc-line">
-                    <span class="bc-doc-ctx" id="hero-sample-prefix">Release notes:</span>
-                    <mark class="bc-highlight" id="hero-sample-text">BobClip runs on macOS 13.5+ with pure async NSEvent monitors.</mark>
-                  </p>
-                </div>
-                <p class="visually-hidden" role="status" id="hero-toolbar-status"></p>
-              </div>
+          <div role="tabpanel" id="hero-panel-video" aria-labelledby="hero-tab-video" class="bc-hero-video-pane">
+            <div class="bc-video-frame">
+              <video id="hero-demo-video" class="bc-hero-video" src="/media/builtin-actions-demo.mp4?v=2" autoplay loop muted playsinline preload="auto" poster="/media/builtin-actions-poster.jpg" width="1600" height="900" aria-label="Vídeo de demostración de las 8 acciones integradas de BobClip, NextAI Translator y sus teclas modificadoras"></video>
+            </div>
+            <div class="bc-video-chapters" role="group" aria-label="Saltar a cada acción integrada en el vídeo">
+              <button type="button" class="bc-chapter-pill is-active" data-seek="0" data-end="5.5" aria-pressed="true">Copiar</button>
+              <button type="button" class="bc-chapter-pill" data-seek="5.5" data-end="10" aria-pressed="false">Cortar</button>
+              <button type="button" class="bc-chapter-pill" data-seek="10" data-end="15" aria-pressed="false">Pegar</button>
+              <button type="button" class="bc-chapter-pill" data-seek="15" data-end="20" aria-pressed="false">Ortografía</button>
+              <button type="button" class="bc-chapter-pill" data-seek="20" data-end="25.5" aria-pressed="false">Diccionario</button>
+              <button type="button" class="bc-chapter-pill" data-seek="25.5" data-end="31" aria-pressed="false">NextAI Translator</button>
+              <button type="button" class="bc-chapter-pill" data-seek="31" data-end="35.5" aria-pressed="false">Buscar</button>
+              <button type="button" class="bc-chapter-pill" data-seek="35.5" data-end="40.5" aria-pressed="false">Abrir enlace</button>
+              <button type="button" class="bc-chapter-pill" data-seek="40.5" data-end="45" aria-pressed="false">Mostrar en Finder</button>
             </div>
           </div>
 
-          <div class="ly-piece ly-piece--note d-card" data-ly-steps="700" aria-live="polite">
-            <div class="d-card__row">
-              <p class="bc-note-title" id="hero-result-title">Portapapeles actualizado</p>
-              <span class="d-chip" id="hero-result-chip">Listo</span>
+          <div role="tabpanel" id="hero-panel-interactive" aria-labelledby="hero-tab-interactive" class="bc-hero-collage-pane" hidden>
+            <div class="ly-piece ly-piece--main d-win ui" aria-label="Barra interactiva de BobClip sobre un editor de texto">
+              <div class="d-win__bar">
+                <span class="d-win__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span>Borrador.md — Vista previa de BobClip</span>
+              </div>
+              <div class="d-win__body bc-editor-body">
+                <div class="d-side" aria-hidden="true">
+                  <span class="is-on"><i></i>Texto</span>
+                  <span><i></i>Enlace</span>
+                  <span><i></i>Código</span>
+                </div>
+                <div class="d-main bc-editor-main">
+                  <div class="d-tabs" role="group" aria-label="Ejemplos de texto seleccionado">
+                    <button type="button" class="bc-sample-btn is-on" data-sample="prose" aria-pressed="true">Texto</button>
+                    <button type="button" class="bc-sample-btn" data-sample="url" aria-pressed="false">Enlace</button>
+                    <button type="button" class="bc-sample-btn" data-sample="snippet" aria-pressed="false">Código</button>
+                  </div>
+
+                  <div class="bc-popup-stage">
+                    <div class="bc-popup" role="toolbar" focusgroup="toolbar wrap" aria-label="Acciones de selección de BobClip" aria-controls="hero-sample-text">
+                      <button type="button" class="bc-popup__btn" data-hero-action="copy" aria-label="Copiar" title="Copiar">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 10.5V3.5A1.5 1.5 0 0 1 4.5 2h7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                      </button>
+                      <button type="button" class="bc-popup__btn" data-hero-action="plain" aria-label="Texto plano" title="Texto plano">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M8 4v9M5.5 13h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                      </button>
+                      <button type="button" class="bc-popup__btn" data-hero-action="search" aria-label="Buscar" title="Buscar">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10 10 3.2 3.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                      </button>
+                      <button type="button" class="bc-popup__btn" data-hero-action="lookup" aria-label="Diccionario" title="Diccionario">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3h4A1.5 1.5 0 0 1 9 4.5V13a1.5 1.5 0 0 0-1.5-1.5h-4zm9 0h-4A1.5 1.5 0 0 0 7 4.5V13a1.5 1.5 0 0 1 1.5-1.5h4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                      </button>
+                      <button type="button" class="bc-popup__btn" data-hero-action="open" aria-label="Abrir enlace" title="Abrir enlace">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5 13 3m0 0H8.5M13 3v4.5M12 10v2a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V5.5A1.5 1.5 0 0 1 4 4h2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </button>
+                      <button type="button" class="bc-popup__btn" data-hero-action="translate" aria-label="Traducir" title="Traducir">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                      </button>
+                      <span class="bc-popup__caret" aria-hidden="true"></span>
+                    </div>
+
+                    <p class="bc-doc-line">
+                      <span class="bc-doc-ctx" id="hero-sample-prefix">Release notes:</span>
+                      <mark class="bc-highlight" id="hero-sample-text">BobClip runs on macOS 13.5+ with pure async NSEvent monitors.</mark>
+                    </p>
+                  </div>
+                  <p class="visually-hidden" role="status" id="hero-toolbar-status"></p>
+                </div>
+              </div>
             </div>
-            <div class="d-note__line" data-step><i>✓</i><span id="hero-result-1">Selección capturada en 4 ms</span></div>
-            <div class="d-note__line" data-step><i>✓</i><span id="hero-result-2">Ejecución en núcleo Swift 6</span></div>
-            <div class="d-note__line" data-step><i>✓</i><span id="hero-result-3">Monitor NSEvent sin bloqueo</span></div>
+
+            <div class="ly-piece ly-piece--note d-card" data-ly-steps="700" aria-live="polite">
+              <div class="d-card__row">
+                <p class="bc-note-title" id="hero-result-title">Portapapeles actualizado</p>
+                <span class="d-chip" id="hero-result-chip">Listo</span>
+              </div>
+              <div class="d-note__line" data-step><i>✓</i><span id="hero-result-1">Selección capturada en 4 ms</span></div>
+              <div class="d-note__line" data-step><i>✓</i><span id="hero-result-2">Ejecución en núcleo Swift 6</span></div>
+              <div class="d-note__line" data-step><i>✓</i><span id="hero-result-3">Monitor NSEvent sin bloqueo</span></div>
+            </div>
           </div>
         </div>
       </div>
@@ -428,7 +459,7 @@
     </div>
   </div>
 </footer>
-<script id="site-i18n" type="application/json">{"locale":"es","readyChip":"Listo","samples":{"prose":{"prefix":"Notas de lanzamiento:","text":"BobClip funciona en macOS 13.5+ con monitores NSEvent asíncronos.","readyTitle":"Portapapeles actualizado","steps":["Selección capturada en 4 ms","Ejecución en núcleo Swift 6","Monitor NSEvent sin bloqueo"]},"url":{"prefix":"Documentación:","text":"https://bobclip.skyviiew.com/es/","readyTitle":"Enlace detectado","steps":["URL válida para Safari o Chrome","Modo de regla por navegador listo","Copia directa al portapapeles"]},"snippet":{"prefix":"Fragmento YAML:","text":"#bobclip name: Trim -> echo \"$BOBCLIP_TEXT\"","readyTitle":"Fragmento #bobclip válido","steps":["Encabezado #bobclip detectado","Variable BOBCLIP_TEXT asignada","Listo para BobClipScriptRunner.xpc"]}},"heroActions":{"copy":{"title":"Copiar selección","chip":"Portapapeles","step1":"Texto copiado ({sample}) sin formato extra","step2":"NSPasteboard actualizado en Swift 6","step3":"Sin bloquear la entrada del sistema"},"plain":{"title":"Copiar texto plano","chip":"Plano","step1":"Estilos RTF eliminados ({sample})","step2":"Solo UTF-8 escrito al portapapeles","step3":"Listo para pegar limpio"},"search":{"title":"Búsqueda web","chip":"Navegador","step1":"Consulta preparada desde {sample}","step2":"Apertura en navegador predeterminado","step3":"URL codificada con seguridad"},"lookup":{"title":"Diccionario macOS","chip":"Definición","step1":"Consulta nativa en panel Dictionary","step2":"Ventana sin robo de foco","step3":"Motor macOS 13.5+ nativo"},"open":{"title":"Abrir enlace","chip":"URL","step1":"Esquema http/https verificado","step2":"Envío a NSWorkspace.shared","step3":"Sin procesos hijos pendientes"},"translate":{"title":"NextAI Translator","chip":"Extensión","step1":"Texto enviado a BobClipScriptRunner.xpc","step2":"Salida formateada bajo selección","step3":"Copia con un clic disponible"}},"actionLabels":{"copy":"Copiar","cut":"Cortar","paste":"Pegar","lookup":"Diccionario","open":"Abrir enlace","reveal":"Mostrar en Finder","search":"Buscar","translator":"Traducir"},"kofi":{"handle":"angelasimmons","label":"Apóyame","background":"#9fc7b8","textColor":"#161c1a"}}</script>
+<script id="site-i18n" type="application/json">{"locale":"es","readyChip":"Listo","videoPause":"Pausar","videoPlay":"Reproducir","samples":{"prose":{"prefix":"Notas de lanzamiento:","text":"BobClip funciona en macOS 13.5+ con monitores NSEvent asíncronos.","readyTitle":"Portapapeles actualizado","steps":["Selección capturada en 4 ms","Ejecución en núcleo Swift 6","Monitor NSEvent sin bloqueo"]},"url":{"prefix":"Documentación:","text":"https://bobclip.skyviiew.com/es/","readyTitle":"Enlace detectado","steps":["URL válida para Safari o Chrome","Modo de regla por navegador listo","Copia directa al portapapeles"]},"snippet":{"prefix":"Fragmento YAML:","text":"#bobclip name: Trim -> echo \"$BOBCLIP_TEXT\"","readyTitle":"Fragmento #bobclip válido","steps":["Encabezado #bobclip detectado","Variable BOBCLIP_TEXT asignada","Listo para BobClipScriptRunner.xpc"]}},"heroActions":{"copy":{"title":"Copiar selección","chip":"Portapapeles","step1":"Texto copiado ({sample}) sin formato extra","step2":"NSPasteboard actualizado en Swift 6","step3":"Sin bloquear la entrada del sistema"},"plain":{"title":"Copiar texto plano","chip":"Plano","step1":"Estilos RTF eliminados ({sample})","step2":"Solo UTF-8 escrito al portapapeles","step3":"Listo para pegar limpio"},"search":{"title":"Búsqueda web","chip":"Navegador","step1":"Consulta preparada desde {sample}","step2":"Apertura en navegador predeterminado","step3":"URL codificada con seguridad"},"lookup":{"title":"Diccionario macOS","chip":"Definición","step1":"Consulta nativa en panel Dictionary","step2":"Ventana sin robo de foco","step3":"Motor macOS 13.5+ nativo"},"open":{"title":"Abrir enlace","chip":"URL","step1":"Esquema http/https verificado","step2":"Envío a NSWorkspace.shared","step3":"Sin procesos hijos pendientes"},"translate":{"title":"NextAI Translator","chip":"Extensión","step1":"Texto enviado a BobClipScriptRunner.xpc","step2":"Salida formateada bajo selección","step3":"Copia con un clic disponible"}},"actionLabels":{"copy":"Copiar","cut":"Cortar","paste":"Pegar","lookup":"Diccionario","open":"Abrir enlace","reveal":"Mostrar en Finder","search":"Buscar","translator":"Traducir"},"kofi":{"handle":"angelasimmons","label":"Apóyame","background":"#9fc7b8","textColor":"#161c1a"}}</script>
 <script type="module" src="/assets/system.js"></script>
 <script type="module" src="/assets/motion/motion.js"></script>
 <script type="module" src="/assets/layout/layout.js"></script>

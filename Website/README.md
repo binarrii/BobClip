@@ -7,7 +7,7 @@ Static marketing site for **BobClip**, deployed to `https://bobclip.skyviiew.com
 - **Page kind**: `software` (`page-type="software"`, `site-kind="software"`)
 - **Palette (`green-black-bone`)**: Deep slate-forest background `#161c1a`, elevated surface `#1f2725`, warm bone ink `#e3e2da`, sage accent `#9fc7b8`, paired with sage/mist light card grounds.
 - **Typography (`epilogue`)**: `Epilogue` for display/UI/body + `JetBrains Mono` for code snippets and XPC identifiers (`--ly-scale: 0.97`).
-- **Hero composition**: `hero-collage` with interactive `gradient-mesh` (seed 37), live macOS document selection preview (`Prose` / `URL` / `Snippet`), and `Draft.md` action popover.
+- **Hero composition**: `hero-collage` with interactive `gradient-mesh` (seed 37), a dual-tab stage defaulting to the 60fps Built-in Actions + NextAI Translator showcase video (with 9 clickable chapter pills) alongside the interactive macOS `Draft.md` selection preview (`Prose` / `URL` / `Snippet`).
 - **Visual craft**: Interactive Settings Studio (`General`, `Actions`, `Apps & Rules`, `About`) with live bar theme and size switching; `#extensions` featuring `liquid-type` interaction headline, `painterly-landscape` (still, seed 17) `#bobclip` YAML snippet card, and `hub` diagram of `BobClipScriptRunner.xpc`.
 - **Download targets**: Primary CTAs across navigation, hero, and closing footer point uniformly to `https://github.com/binarrii/BobClip/releases/latest`, with Release notes pointing to `https://github.com/binarrii/BobClip/releases`.
 
@@ -34,6 +34,7 @@ The official Ko-fi floating tip widget (`angelasimmons`) is configured in `scrip
 ## Commands
 
 ```bash
+npm run render:demo   # Render 60fps Built-in Actions MP4, poster, and README preview GIF
 npm run build         # Build all 4 static editions, llms.txt, llms-full.txt, manifests, sitemap.xml, _headers
 npm run check         # Build + verify SEO metadata, JSON-LD graph, GEO feeds, FAQ parity & clean branding
 npm run check:deploy  # Run build + wrangler dry-run validation
