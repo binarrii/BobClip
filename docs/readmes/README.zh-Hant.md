@@ -16,7 +16,7 @@
 
 ## 下載與安裝
 
-前往 [GitHub Releases](https://github.com/binarrii/BobClip/releases/latest) 或官方網站 [bobclip.skyviiew.com](https://bobclip.skyviiew.com/) 下載通用安裝檔（`BobClip-1.2.0-universal.dmg`，相容 Apple 晶片與 Intel，`macOS 13.5+`）：
+前往 [GitHub Releases](https://github.com/binarrii/BobClip/releases/latest) 或官方網站 [bobclip.skyviiew.com](https://bobclip.skyviiew.com/) 下載通用安裝檔（`BobClip-1.2.1-universal.dmg`，相容 Apple 晶片與 Intel，`macOS 13.5+`）：
 
 1. 開啟下載的 `.dmg` 映像檔，將 **BobClip** 拖曳至 **Applications（應用程式）**。
 2. 首次執行時請依提示前往 **系統設定 → 隱私權與安全性 → 輔助使用** 授予權限。
