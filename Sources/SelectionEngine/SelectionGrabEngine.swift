@@ -798,6 +798,16 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                     zeroVisualBoundsCleared = true
                 }
             }
+            if hasNonEmptySelection,
+               bounds != nil,
+               Self.shouldDiscardProxySelectionBounds(
+                   selectionBounds: bounds,
+                   targetElementBounds: extractElementBounds(from: target),
+                   mouseLocation: mouseLocation,
+                   hasNonEmptySelection: hasNonEmptySelection
+               ) {
+                bounds = nil
+            }
         }
 
         let editDeadline = max(deadline, CFAbsoluteTimeGetCurrent() + min(timeout, 0.15))
@@ -818,10 +828,16 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
             || (focusedUIElement.map { detectAddressBar(element: $0, role: copyStringAttribute($0, attribute: AXAttr.role)) } ?? false)
         let confirmedEmptySelection = !isSecure && !hasNonEmptySelection && (preBFSConfirmedEmpty || zeroVisualBoundsCleared)
 
-        if let target, !isSecure, bounds == nil, !hasNonEmptySelection,
+        if target != nil, !isSecure, bounds == nil, !hasNonEmptySelection,
            (isEditable || BuiltInPolicyCatalog.isTerminalApp(bundleIdentifier: effectiveBundleID)) {
-            let caretTarget = focusedUIElement ?? target
-            bounds = extractCaretOrInputBounds(from: caretTarget)
+            bounds = resolveCollapsedCaretBounds(
+                focusedElement: focusedUIElement,
+                selectedElement: selectedElement,
+                hitElements: hitElements,
+                mouseLocation: mouseLocation,
+                deadline: max(editDeadline, CFAbsoluteTimeGetCurrent() + 0.08),
+                perElementTimeout: Float(timeout)
+            )
         }
 
         return AccessibilityProbeResult(
@@ -2313,7 +2329,246 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         return false
     }
 
-    private func extractCaretOrInputBounds(from element: AXUIElement) -> ScreenRect? {
+    /// Returns `true` when `selectionBounds` belongs to a hidden proxy editor `<textarea>`
+    /// (such as Monaco or CodeMirror's `1x1` / `1x16` off-pointer proxy element) so callers
+    /// clear `bounds` and anchor the popup to `mouseLocation` instead of the hidden proxy.
+    internal static func shouldDiscardProxySelectionBounds(
+        selectionBounds: ScreenRect?,
+        targetElementBounds: ScreenRect?,
+        mouseLocation: ScreenPoint?,
+        hasNonEmptySelection: Bool
+    ) -> Bool {
+        guard hasNonEmptySelection, let bounds = selectionBounds else {
+            return false
+        }
+        if bounds.width <= 2.0 && bounds.height <= 4.0 {
+            return true
+        }
+        if let point = mouseLocation,
+           bounds.width <= 2.0,
+           !bounds.cgRect.insetBy(dx: -24, dy: -24).contains(point.cgPoint) {
+            return true
+        }
+        if let elem = targetElementBounds {
+            if elem.width <= 4.0 && elem.height <= 4.0 {
+                return true
+            }
+            if (elem.width <= 8.0 || elem.height <= 8.0),
+               let point = mouseLocation,
+               !elem.cgRect.insetBy(dx: -16, dy: -16).contains(point.cgPoint) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Validates and normalizes a raw Quartz `CGRect` returned for a collapsed insertion caret
+    /// (`AXBoundsForRange` or `AXBoundsForTextMarkerRange`). Rejects wide container rects and
+    /// off-element `(0, 0)` rects, while preserving zero-width carets (`width == 0, height > 0`)
+    /// and Blink's zero-size empty-input caret origin (`width == 0, height == 0` inside `elementQuartzFrame`).
+    internal static func normalizeCollapsedCaretQuartzRect(
+        _ rect: CGRect,
+        elementQuartzFrame: CGRect?
+    ) -> CGRect? {
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.size.width.isFinite, rect.size.height.isFinite,
+              rect.size.width >= 0, rect.size.width <= 24,
+              rect.size.height >= 0 else {
+            return nil
+        }
+
+        if rect.size.height > 0 && rect.size.height <= 120 {
+            if rect.origin == .zero,
+               let elem = elementQuartzFrame,
+               !elem.insetBy(dx: -8, dy: -8).contains(rect.origin) {
+                return nil
+            }
+            return CGRect(
+                x: rect.origin.x,
+                y: rect.origin.y,
+                width: max(rect.size.width, 2.0),
+                height: rect.size.height
+            )
+        }
+
+        if rect.size.width == 0 && rect.size.height == 0 && (rect.origin.x != 0 || rect.origin.y != 0) {
+            guard let elem = elementQuartzFrame,
+                  elem.width > 0, elem.height > 0,
+                  elem.insetBy(dx: -4, dy: -4).contains(rect.origin),
+                  elem.height <= 48 || rect.origin != elem.origin else {
+                return nil
+            }
+            let lineHeight = min(22.0, max(16.0, elem.height))
+            return CGRect(
+                x: rect.origin.x,
+                y: rect.origin.y,
+                width: 2.0,
+                height: lineHeight
+            )
+        }
+
+        return nil
+    }
+
+    /// Synthesizes a narrow 2pt caret rect at the top-leading text origin of an explicitly empty
+    /// editable input box (never returning the full container frame whose `midX` sits in the middle).
+    internal static func leadingCaretRectForEmptyInput(
+        elementAppKitFrame: ScreenRect,
+        firstTextChildAppKitFrame: ScreenRect?
+    ) -> ScreenRect? {
+        let elem = elementAppKitFrame.cgRect
+        guard elem.origin.x.isFinite, elem.origin.y.isFinite,
+              elem.width > 0, elem.width <= 1600,
+              elem.height > 0, elem.height <= 240 else {
+            return nil
+        }
+
+        if let child = firstTextChildAppKitFrame?.cgRect,
+           child.origin.x.isFinite, child.origin.y.isFinite,
+           child.width > 0, child.height > 0, child.height <= 60,
+           elem.insetBy(dx: -4, dy: -4).contains(CGPoint(x: child.minX, y: child.midY)) {
+            let caretHeight = min(24.0, max(14.0, child.height))
+            return ScreenRect(
+                x: Double(child.minX),
+                y: Double(child.maxY - caretHeight),
+                width: 2.0,
+                height: Double(caretHeight)
+            )
+        }
+
+        let lineHeight = min(22.0, max(16.0, min(elem.height, 24.0)))
+        let insetX = min(4.0, elem.width * 0.1)
+        let insetY = elem.height > 32
+            ? min(8.0, (elem.height - lineHeight) * 0.5)
+            : max(0.0, (elem.height - lineHeight) * 0.5)
+        return ScreenRect(
+            x: Double(elem.minX + insetX),
+            y: Double(elem.maxY - insetY - lineHeight),
+            width: 2.0,
+            height: Double(lineHeight)
+        )
+    }
+
+    private func resolveCollapsedCaretBounds(
+        focusedElement: AXUIElement?,
+        selectedElement: AXUIElement?,
+        hitElements: [AXUIElement],
+        mouseLocation: ScreenPoint?,
+        deadline: CFAbsoluteTime,
+        perElementTimeout: Float
+    ) -> ScreenRect? {
+        var candidates: [AXUIElement] = []
+        func appendUnique(_ element: AXUIElement?) {
+            guard let element else { return }
+            if !candidates.contains(where: { CFEqual($0, element) }) {
+                candidates.append(element)
+            }
+        }
+
+        appendUnique(focusedElement)
+        appendUnique(selectedElement)
+        for hit in hitElements {
+            appendUnique(hit)
+        }
+
+        // Expand with editable ancestors and enclosing text/web containers (bounded).
+        let seeds = candidates
+        for seed in seeds {
+            guard CFAbsoluteTimeGetCurrent() < deadline else { break }
+            appendUnique(copyElementAttribute(seed, attribute: AXAttr.editableAncestor))
+            appendUnique(copyElementAttribute(seed, attribute: AXAttr.highestEditableAncestor))
+            var current = seed
+            for _ in 0..<6 {
+                guard CFAbsoluteTimeGetCurrent() < deadline,
+                      let parent = copyElementAttribute(current, attribute: AXAttr.parent) else {
+                    break
+                }
+                AXUIElementSetMessagingTimeout(parent, perElementTimeout)
+                let parentRole = copyStringAttribute(parent, attribute: AXAttr.role)
+                if parentRole == "AXWindow" || parentRole == "AXApplication" {
+                    break
+                }
+                if parentRole == "AXWebArea"
+                    || parentRole.map({ Self.editableTextControlRoles.contains($0) }) == true
+                    || copyBoolAttribute(parent, attribute: AXAttr.editable) == true
+                    || copyBoolAttribute(parent, attribute: AXAttr.domEditable) == true {
+                    appendUnique(parent)
+                }
+                if parentRole == "AXWebArea" {
+                    break
+                }
+                current = parent
+            }
+        }
+
+        // Pass 1: Extract exact collapsed caret rect via AXSelectedTextRange or AXSelectedTextMarkerRange.
+        for candidate in candidates {
+            guard CFAbsoluteTimeGetCurrent() < deadline else { break }
+            AXUIElementSetMessagingTimeout(candidate, perElementTimeout)
+            if let caret = extractExactCollapsedCaretBounds(from: candidate) {
+                return caret
+            }
+        }
+
+        // Pass 2: For a confirmed-empty editable text control (AXValue == ""), anchor at the
+        // top-leading text origin (using placeholder child bounds if present) rather than box midX.
+        var fallbackCompactFrame: ScreenRect?
+        for candidate in candidates {
+            guard CFAbsoluteTimeGetCurrent() < deadline else { break }
+            let role = copyStringAttribute(candidate, attribute: AXAttr.role)
+            guard role != "AXWebArea", role != "AXWindow", role != "AXApplication" else {
+                continue
+            }
+            let isEditableControl = role.map({ Self.editableTextControlRoles.contains($0) }) == true
+                || copyBoolAttribute(candidate, attribute: AXAttr.editable) == true
+                || copyBoolAttribute(candidate, attribute: AXAttr.domEditable) == true
+            guard isEditableControl,
+                  let controlFrame = extractElementBounds(from: candidate),
+                  controlFrame.width > 0, controlFrame.width <= 1600,
+                  controlFrame.height > 0, controlFrame.height <= 240 else {
+                continue
+            }
+            if fallbackCompactFrame == nil,
+               controlFrame.width <= 1200,
+               controlFrame.height <= 200 {
+                fallbackCompactFrame = controlFrame
+            }
+            if let value = copyStringAttribute(candidate, attribute: AXAttr.value), value.isEmpty {
+                var firstTextChildFrame: ScreenRect?
+                for child in copyChildren(candidate).prefix(4) {
+                    let childRole = copyStringAttribute(child, attribute: AXAttr.role)
+                    if childRole == "AXStaticText" || childRole == "AXGroup",
+                       let cf = extractElementBounds(from: child),
+                       cf.width > 0, cf.height > 0, cf.height <= 60 {
+                        firstTextChildFrame = cf
+                        break
+                    }
+                }
+                if let leading = Self.leadingCaretRectForEmptyInput(
+                    elementAppKitFrame: controlFrame,
+                    firstTextChildAppKitFrame: firstTextChildFrame
+                ) {
+                    return leading
+                }
+            }
+        }
+
+        // Pass 3: When no exact caret or confirmed-empty field could be resolved:
+        // - For pointer triggers (`mouseLocation != nil`, e.g. `.hold`), return `nil` so the popup
+        //   anchors directly at `mouseLocation` instead of the center of a wide container.
+        // - For keyboard/programmatic triggers (`mouseLocation == nil`), anchor at the leading edge.
+        guard mouseLocation == nil, let compact = fallbackCompactFrame else {
+            return nil
+        }
+        return Self.leadingCaretRectForEmptyInput(
+            elementAppKitFrame: compact,
+            firstTextChildAppKitFrame: nil
+        )
+    }
+
+    private func extractExactCollapsedCaretBounds(from element: AXUIElement) -> ScreenRect? {
+        let elemQuartzFrame = extractElementQuartzBounds(from: element)
+
         if let rawRange = copyAXValueAttribute(element, attribute: AXAttr.selectedTextRange) {
             var cfRange = CFRange(location: 0, length: 0)
             if AXValueGetValue(rawRange, .cfRange, &cfRange), cfRange.length == 0 {
@@ -2329,29 +2584,42 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                     let axBounds = unsafeDowncast(boundsRef, to: AXValue.self)
                     var rect = CGRect.zero
                     if AXValueGetValue(axBounds, .cgRect, &rect),
-                       rect.origin.x.isFinite, rect.origin.y.isFinite,
-                       rect.size.width.isFinite, rect.size.height.isFinite,
-                       rect.size.width >= 0, rect.size.height > 0 {
-                        let normalized = CGRect(
-                            x: rect.origin.x,
-                            y: rect.origin.y,
-                            width: max(rect.size.width, 2.0),
-                            height: rect.size.height
-                        )
+                       let normalized = Self.normalizeCollapsedCaretQuartzRect(
+                           rect,
+                           elementQuartzFrame: elemQuartzFrame
+                       ) {
                         return ScreenCoordinateConverter.quartzToAppKit(rect: normalized)
                     }
                 }
             }
         }
-        if let frame = extractElementBounds(from: element),
-           frame.width > 0, frame.width <= 1200,
-           frame.height > 0, frame.height <= 200 {
-            return frame
+
+        if let markerRange = copyRawAttribute(element, attribute: AXAttr.selectedTextMarkerRange) {
+            var cfBounds: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                AXAttr.boundsForTextMarkerRange as CFString,
+                markerRange,
+                &cfBounds
+            ) == .success,
+               let boundsRef = cfBounds,
+               CFGetTypeID(boundsRef) == AXValueGetTypeID() {
+                let axBounds = unsafeDowncast(boundsRef, to: AXValue.self)
+                var rect = CGRect.zero
+                if AXValueGetValue(axBounds, .cgRect, &rect),
+                   let normalized = Self.normalizeCollapsedCaretQuartzRect(
+                       rect,
+                       elementQuartzFrame: elemQuartzFrame
+                   ) {
+                    return ScreenCoordinateConverter.quartzToAppKit(rect: normalized)
+                }
+            }
         }
+
         return nil
     }
 
-    private func extractElementBounds(from element: AXUIElement) -> ScreenRect? {
+    private func extractElementQuartzBounds(from element: AXUIElement) -> CGRect? {
         guard let posVal = copyAXValueAttribute(element, attribute: AXAttr.position),
               let sizeVal = copyAXValueAttribute(element, attribute: AXAttr.size) else {
             return nil
@@ -2365,7 +2633,14 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
               size.width >= 0, size.height >= 0 else {
             return nil
         }
-        return ScreenCoordinateConverter.quartzToAppKit(rect: CGRect(origin: point, size: size))
+        return CGRect(origin: point, size: size)
+    }
+
+    private func extractElementBounds(from element: AXUIElement) -> ScreenRect? {
+        guard let quartzRect = extractElementQuartzBounds(from: element) else {
+            return nil
+        }
+        return ScreenCoordinateConverter.quartzToAppKit(rect: quartzRect)
     }
 
     private func detectAddressBar(element: AXUIElement?, role: String?) -> Bool {

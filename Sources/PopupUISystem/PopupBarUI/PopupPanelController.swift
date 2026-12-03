@@ -297,9 +297,20 @@ public final class PopupPanelController: NSObject {
             }
         }
         let screenFrames = NSScreen.screens.map(\.frame)
-        let boundsCG = Self.sanitizedSelectionBounds(rawBoundsCG, anchorPoint: anchorCG, screenFrames: screenFrames)
+        let boundsCG = Self.sanitizedSelectionBounds(
+            rawBoundsCG,
+            anchorPoint: anchorCG,
+            screenFrames: screenFrames,
+            hasVisibleText: currentContext?.hasVisibleText ?? true,
+            trigger: currentContext?.trigger
+        )
         let targetScreen = Self.screenContaining(rect: boundsCG, point: anchorCG) ?? NSScreen.main
         let visibleFrame = targetScreen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+
+        let isTripleOrHigherClick = currentContext?.trigger == .multiClick
+            && (currentContext?.environment.clickCount ?? 2) >= 3
+        let isEmptyPointerTrigger = (currentContext?.hasVisibleText == false) && (anchorCG != nil)
+        let prefersPointerTracking = isTripleOrHigherClick || isEmptyPointerTrigger
 
         let placement = PopupGeometry.computePlacement(
             selectionBounds: boundsCG,
@@ -308,7 +319,8 @@ public final class PopupPanelController: NSObject {
             caretHeight: activeMetrics.caretHeight,
             preferredPosition: preferredPosition,
             visibleFrame: visibleFrame,
-            cornerRadius: activeMetrics.cornerRadius
+            cornerRadius: activeMetrics.cornerRadius,
+            prefersPointerTracking: prefersPointerTracking
         )
 
         bubbleView.configure(
@@ -752,7 +764,9 @@ public final class PopupPanelController: NSObject {
     public static func sanitizedSelectionBounds(
         _ rect: CGRect?,
         anchorPoint: CGPoint?,
-        screenFrames: [CGRect]
+        screenFrames: [CGRect],
+        hasVisibleText: Bool = true,
+        trigger: TriggerKind? = nil
     ) -> CGRect? {
         guard let rect,
               !rect.isNull,
@@ -761,6 +775,28 @@ public final class PopupPanelController: NSObject {
               rect.size.width.isFinite, rect.size.height.isFinite,
               rect.width > 0, rect.height > 0 else {
             return nil
+        }
+        // When no text is selected (collapsed caret / Paste-only mode) and a pointer anchor exists,
+        // reject wide container frames (> 40pt) so the popup never centers over an entire input box.
+        if !hasVisibleText, anchorPoint != nil, rect.width > 40 {
+            return nil
+        }
+        if let anchorPoint {
+            // Reject tiny hidden proxy rects (e.g. 1x1 / 1x16 Monaco/CodeMirror hidden textarea)
+            // far from the pointer while preserving collapsed carets (`hasVisibleText == false`).
+            if rect.width <= 2 && rect.height <= 4 && !rect.insetBy(dx: -24, dy: -24).contains(anchorPoint) {
+                return nil
+            }
+            if hasVisibleText && rect.width <= 2 && !rect.insetBy(dx: -24, dy: -24).contains(anchorPoint) {
+                return nil
+            }
+            // On stationary single-point pointer triggers, reject rects vertically disjoint from the
+            // click point (e.g. Chromium/Blink Quartz (0, 0) or off-scroll DOM bounds on the same screen).
+            if let trigger,
+               (trigger == .multiClick || trigger == .hold || trigger == .addressBar),
+               (anchorPoint.y < rect.minY - 64 || anchorPoint.y > rect.maxY + 64) {
+                return nil
+            }
         }
         guard !screenFrames.isEmpty else {
             return rect

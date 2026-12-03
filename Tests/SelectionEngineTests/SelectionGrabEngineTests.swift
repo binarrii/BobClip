@@ -2990,4 +2990,99 @@ final class SelectionGrabEngineTests: XCTestCase {
             await editorEngine.waitForPendingPasteboardRestores()
         }
     }
+
+    func testCollapsedCaretNormalizationAndEmptyInputLeadingCaret() {
+        let inputQuartzFrame = CGRect(x: 81, y: 500, width: 889, height: 38)
+
+        // 1. Zero-width marker/range caret (Chromium/Electron contenteditable) normalizes to 2pt width.
+        let zeroWidthCaret = SystemAccessibilityInspector.normalizeCollapsedCaretQuartzRect(
+            CGRect(x: 81, y: 508, width: 0, height: 20),
+            elementQuartzFrame: inputQuartzFrame
+        )
+        XCTAssertEqual(zeroWidthCaret, CGRect(x: 81, y: 508, width: 2, height: 20))
+
+        // 2. Blink empty-input 0x0 caret origin inside element synthesizes narrow caret rect.
+        let zeroSizeCaret = SystemAccessibilityInspector.normalizeCollapsedCaretQuartzRect(
+            CGRect(x: 84, y: 508, width: 0, height: 0),
+            elementQuartzFrame: inputQuartzFrame
+        )
+        XCTAssertEqual(zeroSizeCaret, CGRect(x: 84, y: 508, width: 2, height: 22))
+
+        // 3. Bogus (0,0,0,0) and wide container frames are rejected as collapsed caret rects.
+        XCTAssertNil(
+            SystemAccessibilityInspector.normalizeCollapsedCaretQuartzRect(
+                .zero,
+                elementQuartzFrame: inputQuartzFrame
+            )
+        )
+        XCTAssertNil(
+            SystemAccessibilityInspector.normalizeCollapsedCaretQuartzRect(
+                inputQuartzFrame,
+                elementQuartzFrame: inputQuartzFrame
+            )
+        )
+
+        // 4. Confirmed-empty wide input box anchors at leading caret edge (never box midX = 525.5).
+        let inputAppKitFrame = ScreenRect(x: 81, y: 200, width: 889, height: 38)
+        let placeholderChild = ScreenRect(x: 84, y: 210, width: 260, height: 20)
+        let withPlaceholder = SystemAccessibilityInspector.leadingCaretRectForEmptyInput(
+            elementAppKitFrame: inputAppKitFrame,
+            firstTextChildAppKitFrame: placeholderChild
+        )
+        XCTAssertEqual(withPlaceholder?.x, 84)
+        XCTAssertEqual(withPlaceholder?.width, 2)
+        XCTAssertEqual(withPlaceholder?.height, 20)
+
+        let withoutPlaceholder = SystemAccessibilityInspector.leadingCaretRectForEmptyInput(
+            elementAppKitFrame: inputAppKitFrame,
+            firstTextChildAppKitFrame: nil
+        )
+        XCTAssertNotNil(withoutPlaceholder)
+        XCTAssertEqual(withoutPlaceholder?.width, 2)
+        XCTAssertLessThan(withoutPlaceholder?.x ?? 999, 90)
+    }
+
+    func testShouldDiscardProxySelectionBoundsForHiddenEditorProxies() {
+        let clickPoint = ScreenPoint(x: 420, y: 500)
+
+        // 1x1 hidden Monaco/CodeMirror proxy textarea bounds must be discarded on non-empty selection.
+        XCTAssertTrue(
+            SystemAccessibilityInspector.shouldDiscardProxySelectionBounds(
+                selectionBounds: ScreenRect(x: 10, y: 10, width: 1, height: 1),
+                targetElementBounds: ScreenRect(x: 10, y: 10, width: 1, height: 1),
+                mouseLocation: clickPoint,
+                hasNonEmptySelection: true
+            )
+        )
+
+        // Off-pointer 1x16 hidden proxy textarea bounds at editor gutter must be discarded.
+        XCTAssertTrue(
+            SystemAccessibilityInspector.shouldDiscardProxySelectionBounds(
+                selectionBounds: ScreenRect(x: 80, y: 492, width: 1, height: 16),
+                targetElementBounds: ScreenRect(x: 80, y: 492, width: 1, height: 16),
+                mouseLocation: clickPoint,
+                hasNonEmptySelection: true
+            )
+        )
+
+        // Real narrow glyph ("i") directly under the cursor must be preserved.
+        XCTAssertFalse(
+            SystemAccessibilityInspector.shouldDiscardProxySelectionBounds(
+                selectionBounds: ScreenRect(x: 418, y: 492, width: 4, height: 16),
+                targetElementBounds: ScreenRect(x: 418, y: 492, width: 4, height: 16),
+                mouseLocation: clickPoint,
+                hasNonEmptySelection: true
+            )
+        )
+
+        // Real full-line selection bounds must be preserved (horizontal tracking handled in placement).
+        XCTAssertFalse(
+            SystemAccessibilityInspector.shouldDiscardProxySelectionBounds(
+                selectionBounds: ScreenRect(x: 80, y: 492, width: 880, height: 22),
+                targetElementBounds: ScreenRect(x: 80, y: 200, width: 920, height: 500),
+                mouseLocation: clickPoint,
+                hasNonEmptySelection: true
+            )
+        )
+    }
 }

@@ -190,7 +190,8 @@ public enum PopupGeometry: Sendable {
         visibleFrame: CGRect,
         cornerRadius: CGFloat = 10,
         edgeMargin: CGFloat = 8,
-        selectionGap: CGFloat = 6
+        selectionGap: CGFloat = 6,
+        prefersPointerTracking: Bool = false
     ) -> PopupPlacement {
         let totalSize = CGSize(width: bubbleSize.width, height: bubbleSize.height + caretHeight)
 
@@ -199,9 +200,40 @@ public enum PopupGeometry: Sendable {
         let targetBelowY: CGFloat
 
         if let bounds = selectionBounds, !bounds.isNull, bounds.width > 0 || bounds.height > 0 {
-            targetX = bounds.midX
-            targetAboveY = bounds.maxY + selectionGap
-            targetBelowY = bounds.minY - totalSize.height - selectionGap
+            if let anchor = anchorPoint {
+                if prefersPointerTracking {
+                    targetX = anchor.x
+                } else if bounds.width <= 120,
+                          bounds.height <= 36,
+                          anchor.x >= bounds.minX - 24,
+                          anchor.x <= bounds.maxX + 24 {
+                    targetX = bounds.midX
+                } else {
+                    targetX = min(max(anchor.x, bounds.minX), bounds.maxX)
+                }
+            } else {
+                targetX = bounds.midX
+            }
+
+            var effectiveMinY = bounds.minY
+            var effectiveMaxY = bounds.maxY
+            if let anchor = anchorPoint,
+               anchor.y >= bounds.minY - 24,
+               anchor.y <= bounds.maxY + 24 {
+                if bounds.height > 52 {
+                    let halfLineBand: CGFloat = 14
+                    effectiveMinY = max(bounds.minY, anchor.y - halfLineBand)
+                    effectiveMaxY = min(bounds.maxY, anchor.y + halfLineBand)
+                } else if prefersPointerTracking,
+                          bounds.height >= 34,
+                          (bounds.maxY - anchor.y) <= 26,
+                          (anchor.y - bounds.minY) >= 22 {
+                    effectiveMinY = max(bounds.minY, anchor.y - 14)
+                }
+            }
+
+            targetAboveY = effectiveMaxY + selectionGap
+            targetBelowY = effectiveMinY - totalSize.height - selectionGap
         } else if let anchor = anchorPoint {
             targetX = anchor.x
             targetAboveY = anchor.y + selectionGap

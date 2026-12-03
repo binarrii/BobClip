@@ -2455,7 +2455,7 @@ final class BobClipEndToEndTests: XCTestCase {
                     trigger: trigger,
                     grabStrategy: .accessibility,
                     environment: environment,
-                    selectionBounds: ScreenRect(x: 180, y: 400, width: 260, height: 22),
+                    selectionBounds: ScreenRect(x: 80, y: 400, width: 880, height: 22),
                     anchorPoint: environment.mouseLocation,
                     canCopy: true
                 )
@@ -2524,6 +2524,12 @@ final class BobClipEndToEndTests: XCTestCase {
         XCTAssertTrue(coordinator.popupController.isVisible)
         XCTAssertEqual(countingGrabber.grabCount, 1, "Triple-click must grab and present popup exactly once")
         XCTAssertEqual(coordinator.lastSelectionContext?.text, "Triple-clicked paragraph text")
+        let panelFrame = try XCTUnwrap(coordinator.popupController.panelFrame)
+        XCTAssertLessThan(
+            abs(panelFrame.midX - CGFloat(pt.x)),
+            20,
+            "Triple-click popup should follow pointer X (\(pt.x)) rather than jumping to full-line midX (520)"
+        )
     }
 
     func testUnconfiguredSeededBuiltInAndBundledActionsExposeDistinctDefaultIconsInSettings() async throws {

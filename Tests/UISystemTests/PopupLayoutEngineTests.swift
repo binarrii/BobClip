@@ -223,6 +223,168 @@ final class PopupLayoutEngineTests: XCTestCase {
         XCTAssertNil(PopupPanelController.sanitizedSelectionBounds(CGRect(x: -5000, y: -5000, width: 60, height: 20), anchorPoint: anchorOnPrimary, screenFrames: screens))
         XCTAssertNil(PopupPanelController.sanitizedSelectionBounds(CGRect(x: 0, y: 0, width: 1600, height: 850), anchorPoint: anchorOnPrimary, screenFrames: screens))
         XCTAssertNil(PopupPanelController.sanitizedSelectionBounds(CGRect(x: 1600, y: 400, width: 80, height: 20), anchorPoint: anchorOnPrimary, screenFrames: screens))
+
+        // Empty-selection (collapsed caret / Paste-only) mode preserves narrow caret rects,
+        // rejects wide input container frames when a mouse anchor is available, and still allows
+        // wide selections when visible text is selected.
+        let narrowCaret = CGRect(x: 81, y: 440, width: 2, height: 20)
+        XCTAssertEqual(
+            PopupPanelController.sanitizedSelectionBounds(
+                narrowCaret,
+                anchorPoint: anchorOnPrimary,
+                screenFrames: screens,
+                hasVisibleText: false
+            ),
+            narrowCaret
+        )
+        let wideInputBox = CGRect(x: 81, y: 430, width: 889, height: 38)
+        XCTAssertNil(
+            PopupPanelController.sanitizedSelectionBounds(
+                wideInputBox,
+                anchorPoint: anchorOnPrimary,
+                screenFrames: screens,
+                hasVisibleText: false
+            )
+        )
+        XCTAssertEqual(
+            PopupPanelController.sanitizedSelectionBounds(
+                wideInputBox,
+                anchorPoint: anchorOnPrimary,
+                screenFrames: screens,
+                hasVisibleText: true
+            ),
+            wideInputBox
+        )
+
+        // Hidden 1x1 and off-pointer 1x16 Monaco/CodeMirror proxy rects are rejected on visible selections.
+        XCTAssertNil(
+            PopupPanelController.sanitizedSelectionBounds(
+                CGRect(x: 10, y: 10, width: 1, height: 1),
+                anchorPoint: anchorOnPrimary,
+                screenFrames: screens,
+                hasVisibleText: true,
+                trigger: .multiClick
+            )
+        )
+        XCTAssertNil(
+            PopupPanelController.sanitizedSelectionBounds(
+                CGRect(x: 10, y: 880, width: 1, height: 16),
+                anchorPoint: anchorOnPrimary,
+                screenFrames: screens,
+                hasVisibleText: true,
+                trigger: .multiClick
+            )
+        )
+
+        // Stationary single-point clicks reject rects vertically disjoint from anchorPoint (e.g. Quartz (0,0) -> AppKit top-left).
+        XCTAssertNil(
+            PopupPanelController.sanitizedSelectionBounds(
+                CGRect(x: 0, y: 880, width: 220, height: 20),
+                anchorPoint: anchorOnPrimary,
+                screenFrames: screens,
+                hasVisibleText: true,
+                trigger: .multiClick
+            )
+        )
+    }
+
+    func testTripleClickAndWideSelectionPlacementFollowsPointerAnchor() {
+        let visibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let bubbleSize = CGSize(width: 220, height: 34)
+        let caretHeight: CGFloat = 5
+
+        // 1. Triple-click on left and right sides of a full-width line follows anchorPoint.x instead of bounds.midX (560).
+        let fullLineBounds = CGRect(x: 80, y: 500, width: 960, height: 22)
+        let leftClickPlacement = PopupGeometry.computePlacement(
+            selectionBounds: fullLineBounds,
+            anchorPoint: CGPoint(x: 140, y: 510),
+            bubbleSize: bubbleSize,
+            caretHeight: caretHeight,
+            preferredPosition: .above,
+            visibleFrame: visibleFrame,
+            prefersPointerTracking: true
+        )
+        XCTAssertEqual(leftClickPlacement.frame.minX + leftClickPlacement.caretOffsetX, 140, accuracy: 0.5)
+        XCTAssertEqual(leftClickPlacement.frame.minY, 528, accuracy: 0.5)
+
+        let rightClickPlacement = PopupGeometry.computePlacement(
+            selectionBounds: fullLineBounds,
+            anchorPoint: CGPoint(x: 920, y: 510),
+            bubbleSize: bubbleSize,
+            caretHeight: caretHeight,
+            preferredPosition: .above,
+            visibleFrame: visibleFrame,
+            prefersPointerTracking: true
+        )
+        XCTAssertEqual(rightClickPlacement.frame.minX + rightClickPlacement.caretOffsetX, 920, accuracy: 0.5)
+        XCTAssertEqual(rightClickPlacement.frame.midX, 920, accuracy: 0.5)
+
+        // 2. Triple-click in blank right margin of a short line stays at cursor X (520) instead of jumping left to 125.
+        let shortLineBounds = CGRect(x: 80, y: 500, width: 90, height: 22)
+        let marginClickPlacement = PopupGeometry.computePlacement(
+            selectionBounds: shortLineBounds,
+            anchorPoint: CGPoint(x: 520, y: 510),
+            bubbleSize: bubbleSize,
+            caretHeight: caretHeight,
+            preferredPosition: .above,
+            visibleFrame: visibleFrame,
+            prefersPointerTracking: true
+        )
+        XCTAssertEqual(marginClickPlacement.frame.minX + marginClickPlacement.caretOffsetX, 520, accuracy: 0.5)
+        XCTAssertEqual(marginClickPlacement.frame.midX, 520, accuracy: 0.5)
+
+        // 3. Triple-click on a lower line of a tall wrapped paragraph anchors vertically near the clicked line (430) rather than line 1 (546).
+        let multiLineBounds = CGRect(x: 80, y: 400, width: 880, height: 140)
+        let lowerLinePlacement = PopupGeometry.computePlacement(
+            selectionBounds: multiLineBounds,
+            anchorPoint: CGPoint(x: 210, y: 430),
+            bubbleSize: bubbleSize,
+            caretHeight: caretHeight,
+            preferredPosition: .above,
+            visibleFrame: visibleFrame,
+            prefersPointerTracking: true
+        )
+        XCTAssertEqual(lowerLinePlacement.frame.minX + lowerLinePlacement.caretOffsetX, 210, accuracy: 0.5)
+        XCTAssertEqual(lowerLinePlacement.frame.minY, 450, accuracy: 0.5)
+
+        // 4. Single line whose trailing newline expanded bounds downward to 2 lines hugs the clicked line when placed below.
+        let trailingNewlineBounds = CGRect(x: 80, y: 478, width: 880, height: 44)
+        let belowPlacement = PopupGeometry.computePlacement(
+            selectionBounds: trailingNewlineBounds,
+            anchorPoint: CGPoint(x: 180, y: 510),
+            bubbleSize: bubbleSize,
+            caretHeight: caretHeight,
+            preferredPosition: .below,
+            visibleFrame: visibleFrame,
+            prefersPointerTracking: true
+        )
+        XCTAssertEqual(belowPlacement.caretEdge, .top)
+        XCTAssertEqual(belowPlacement.frame.maxY, 490, accuracy: 0.5)
+
+        // 5. Compact double-clicked word still centers on bounds.midX (232), while wide non-triple selection clamps to anchorPoint.x.
+        let compactWordBounds = CGRect(x: 200, y: 500, width: 64, height: 20)
+        let doubleClickWordPlacement = PopupGeometry.computePlacement(
+            selectionBounds: compactWordBounds,
+            anchorPoint: CGPoint(x: 216, y: 510),
+            bubbleSize: bubbleSize,
+            caretHeight: caretHeight,
+            preferredPosition: .above,
+            visibleFrame: visibleFrame,
+            prefersPointerTracking: false
+        )
+        XCTAssertEqual(doubleClickWordPlacement.frame.minX + doubleClickWordPlacement.caretOffsetX, 232, accuracy: 0.5)
+
+        let wideSelectionBounds = CGRect(x: 100, y: 500, width: 420, height: 20)
+        let wideNonTriplePlacement = PopupGeometry.computePlacement(
+            selectionBounds: wideSelectionBounds,
+            anchorPoint: CGPoint(x: 160, y: 510),
+            bubbleSize: bubbleSize,
+            caretHeight: caretHeight,
+            preferredPosition: .above,
+            visibleFrame: visibleFrame,
+            prefersPointerTracking: false
+        )
+        XCTAssertEqual(wideNonTriplePlacement.frame.minX + wideNonTriplePlacement.caretOffsetX, 160, accuracy: 0.5)
     }
 
     @MainActor
