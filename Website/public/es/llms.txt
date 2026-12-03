@@ -11,7 +11,7 @@
 
 ## Datos clave
 
-- Versión: 1.2.1 (build 8)
+- Versión: 1.2.2 (build 9)
 - Barra flotante nativa junto al texto seleccionado en macOS compatible con doble clic, arrastre, Shift+clic, pulsación larga y barra de direcciones.
 - 8 acciones integradas (Copiar con Shift para texto plano, Cortar, Pegar, Diccionario, Abrir enlace, Mostrar en Finder, Búsqueda web y Ortografía) más NextAI Translator.
 - Extensiones personalizadas mediante paquetes .bobclipextz y fragmentos #bobclip en YAML o JavaScript que leen BOBCLIP_TEXT.
@@ -25,9 +25,9 @@
 - [Datos del producto BobClip](https://bobclip.skyviiew.com/es/)
 - [Referencia técnica completa de BobClip](https://bobclip.skyviiew.com/es/llms-full.txt)
 - [Documentación](https://github.com/binarrii/BobClip/blob/main/docs/readmes/README.es.md)
-- [Descargar BobClip](https://github.com/binarrii/BobClip/releases/download/v1.2.1/BobClip-1.2.1-universal.dmg)
-- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.2.1/SHA256SUMS.txt)
-- [Notas de la versión](https://github.com/binarrii/BobClip/releases/tag/v1.2.1)
+- [Descargar BobClip](https://github.com/binarrii/BobClip/releases/download/v1.2.2/BobClip-1.2.2-universal.dmg)
+- [SHA256SUMS.txt](https://github.com/binarrii/BobClip/releases/download/v1.2.2/SHA256SUMS.txt)
+- [Notas de la versión](https://github.com/binarrii/BobClip/releases/tag/v1.2.2)
 - [Ver código en GitHub](https://github.com/binarrii/BobClip)
 - [Informar un problema](https://github.com/binarrii/BobClip/issues)
 - [Apóyame](https://ko-fi.com/angelasimmons)

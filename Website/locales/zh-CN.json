@@ -98,7 +98,7 @@
   "rules_browsers_val": "支持地址栏与网站域名条件触发",
   "rules_hotkey": "全局呼出与重弹",
   "rules_hotkey_val": "可在设置中自定义快捷键",
-  "about_version": "版本：1.2.1 (8)",
+  "about_version": "版本：1.2.2 (9)",
   "about_website_label": "网站：",
   "about_github_label": "GitHub：",
   "extensions_title": "用脚本扩展 BobClip",
@@ -152,7 +152,7 @@
   "geo_architecture_heading": "模块架构与隐私模型",
   "geo_faq_heading": "常见问题解答",
   "geo_specs": [
-    "版本：1.2.1 (build 8)",
+    "版本：1.2.2 (build 9)",
     "Bundle Identifier：com.bobclip.app",
     "XPC 服务：com.bobclip.app.script-runner (BobClipScriptRunner.xpc)",
     "事件监听辅助进程：BobClipEventMonitor",
