@@ -3902,6 +3902,174 @@ final class BobClipEndToEndTests: XCTestCase {
         await coordinator.stop()
     }
 
+    func testChromeNewTabButtonClickAtFaviconPositionDoesNotShowPastePopupWhileRealOmniboxClickDoes() async throws {
+        let suite = "com.bobclip.e2e.chrome-new-tab-favicon.\(UUID().uuidString)"
+        let pasteboardBackend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("https://bobclip.app".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: pasteboardBackend)
+        let stubCursor = StubCursorDetector(category: .arrow)
+        let stubAX = StubAccessibilityInspector()
+        let stubKeyPoster = StubKeyEventPoster()
+        let grabEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: stubAX,
+            keyPoster: stubKeyPoster,
+            configuration: SelectionGrabEngine.Configuration(
+                pasteboardPollTimeout: 0.05,
+                pasteboardPollInterval: 0.005,
+                pasteboardRestoreDelay: 0.01
+            )
+        )
+
+        let (coordinator, _, _, userDefaults) = try makeIsolatedCoordinator(
+            suiteName: suite,
+            browserIntegration: StubBrowserIntegration(),
+            cursorDetector: stubCursor,
+            selectionGrabber: grabEngine,
+            pasteboardBackend: pasteboardBackend,
+            appLanguage: .english
+        )
+        defer { userDefaults.removePersistentDomain(forName: suite) }
+
+        await coordinator.start()
+
+        // 1. Clicking `+` in Chrome opens a new tab whose favicon now sits under `(2872, 1030)` (tab-strip overlay `AXGroup`),
+        //    while Chrome auto-focuses the empty Omnibox below. Neither `.addressBar` nor `.hold` may show Paste at the favicon.
+        let faviconLocation = ScreenPoint(x: 2872, y: 1030)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            selectionBounds: nil,
+            axRole: "AXGroup",
+            isEditable: false,
+            isAddressBarFocused: false,
+            confirmedEmptySelection: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: false,
+                canCut: false,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: false
+            )
+        ))
+
+        for kind in [TriggerKind.addressBar, .hold] {
+            await coordinator.handleTriggerEvent(
+                SelectionTriggerEvent(
+                    kind: kind,
+                    location: faviconLocation,
+                    clickCount: 1,
+                    bundleIdentifier: "com.google.Chrome",
+                    startLocation: faviconLocation,
+                    initialCursorCategory: .arrow
+                )
+            )
+            XCTAssertFalse(coordinator.popupController.isVisible, "Chrome new-tab favicon (\(kind.rawValue)) must not show Paste popup")
+            XCTAssertNil(coordinator.lastSelectionContext)
+        }
+
+        // 1b. Timed-out / empty AX probe (`axRole == nil`) during Chrome tab creation animation on `.addressBar`
+        //     must also fail closed (never letting optimistic `environment.isAddressBarFocused` leak Paste at the favicon),
+        //     and a 4.5pt trackpad micro-drag on Chrome 159's tab-strip overlay (`AXTabGroup`) must never post Cmd+C.
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            selectionBounds: nil,
+            axRole: nil,
+            isEditable: false,
+            isAddressBarFocused: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: false,
+                canCut: false,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: false
+            )
+        ))
+        await coordinator.handleTriggerEvent(
+            SelectionTriggerEvent(
+                kind: .addressBar,
+                location: faviconLocation,
+                clickCount: 1,
+                bundleIdentifier: "com.google.Chrome",
+                startLocation: faviconLocation,
+                initialCursorCategory: .arrow
+            )
+        )
+        XCTAssertFalse(coordinator.popupController.isVisible, "Timed-out AX probe on .addressBar must not show Paste at favicon")
+        XCTAssertNil(coordinator.lastSelectionContext)
+        XCTAssertEqual(stubKeyPoster.copyCount, 0)
+
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            selectionBounds: nil,
+            axRole: "AXTabGroup",
+            isEditable: false,
+            isAddressBarFocused: false,
+            capabilities: AccessibilityCapabilities(
+                canCopy: false,
+                canCut: false,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: false
+            )
+        ))
+        await coordinator.handleTriggerEvent(
+            SelectionTriggerEvent(
+                kind: .drag,
+                location: ScreenPoint(x: 2876.5, y: 1030),
+                clickCount: 1,
+                bundleIdentifier: "com.google.Chrome",
+                startLocation: faviconLocation,
+                initialCursorCategory: .arrow
+            )
+        )
+        XCTAssertFalse(coordinator.popupController.isVisible)
+        XCTAssertEqual(stubKeyPoster.copyCount, 0)
+
+        // 2. Clicking directly inside Chrome's empty Omnibox (`AXTextField`, `isEditable: true`, `isAddressBarFocused: true`)
+        //    still triggers `.addressBar` and shows ONLY built-in Paste.
+        let omniboxClick = ScreenPoint(x: 2100, y: 988)
+        stubAX.setProbeResult(AccessibilityProbeResult(
+            selectedText: nil,
+            selectionBounds: ScreenRect(x: 1924, y: 977, width: 2, height: 20),
+            axRole: "AXTextField",
+            isEditable: true,
+            isAddressBarFocused: true,
+            confirmedEmptySelection: true,
+            capabilities: AccessibilityCapabilities(
+                canCopy: false,
+                canCut: false,
+                canPaste: true,
+                hasEditCopyMenuItem: true,
+                editCopyMenuItemEnabled: false
+            )
+        ))
+        await coordinator.handleTriggerEvent(
+            SelectionTriggerEvent(
+                kind: .addressBar,
+                location: omniboxClick,
+                clickCount: 1,
+                bundleIdentifier: "com.google.Chrome",
+                startLocation: omniboxClick,
+                initialCursorCategory: .iBeam
+            )
+        )
+        XCTAssertTrue(coordinator.popupController.isVisible, "Direct click inside empty Omnibox must still present Paste popup")
+        let shownContext = try XCTUnwrap(coordinator.lastSelectionContext)
+        XCTAssertEqual(shownContext.text, "")
+        XCTAssertTrue(shownContext.canPaste)
+        let titles = (await coordinator.buildPopupDescriptors(for: shownContext)).map(\.title)
+        XCTAssertEqual(titles, ["Paste"])
+
+        coordinator.popupController.dismiss()
+        await coordinator.stop()
+    }
+
     private func waitUntil(
         timeout: TimeInterval,
         pollIntervalNanoseconds: UInt64 = 10_000_000,
@@ -4317,14 +4485,22 @@ private final class StubAccessibilityInspector: AccessibilityInspecting, @unchec
 
 private final class StubKeyEventPoster: KeyEventPosting, @unchecked Sendable {
     private let lock = NSLock()
+    private var count = 0
     private var copyHandler: @Sendable () async -> Bool = { false }
+
+    var copyCount: Int {
+        lock.withLock { count }
+    }
 
     func setOnPostCopy(_ handler: @escaping @Sendable () async -> Bool) {
         lock.withLock { copyHandler = handler }
     }
 
     func postCopyShortcut() async -> Bool {
-        let handler = lock.withLock { copyHandler }
+        let handler = lock.withLock {
+            count += 1
+            return copyHandler
+        }
         return await handler()
     }
 }

@@ -3085,4 +3085,316 @@ final class SelectionGrabEngineTests: XCTestCase {
             )
         )
     }
+
+    func testChromeNewTabFaviconClickNeverInheritsAutoFocusedOmniboxOrPastePermission() async throws {
+        // AppKit coordinates (primary screen height = 1080):
+        // - Omnibox AXTextField Quartz (1922, 81, 1435x24) -> AppKit (1922, 975, 1435x24)
+        // - New Tab `+` / newly created tab favicon Quartz (2872, 50) -> AppKit (2872, 1030)
+        let omniboxAppKitBounds = ScreenRect(x: 1922, y: 975, width: 1435, height: 24)
+        let faviconClickPoint = ScreenPoint(x: 2872, y: 1030)
+
+        // 1. Pure address-bar targeting helper:
+        //    - Click or hold on Chrome tab strip / new tab favicon (`AXGroup`) while Omnibox is focused -> false
+        XCTAssertFalse(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: false,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: faviconClickPoint,
+                dragStartLocation: faviconClickPoint,
+                isSinglePointClick: true,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: "AXGroup",
+                anyHitMatchesAddressBar: false,
+                hasAnyPointerHits: true
+            )
+        )
+        //    - Boundary slip starting in tab strip (y = 1009.5) and releasing inside Omnibox pill top (y = 1003.6) -> false
+        XCTAssertFalse(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: false,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: ScreenPoint(x: 2872, y: 1003.6),
+                dragStartLocation: ScreenPoint(x: 2872, y: 1009.5),
+                isSinglePointClick: true,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: "AXGroup",
+                anyHitMatchesAddressBar: false,
+                hasAnyPointerHits: true
+            )
+        )
+        //    - Click on blocked button (`View site information` / `Bookmark this tab`) -> false
+        XCTAssertFalse(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: false,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: ScreenPoint(x: 2100, y: 988),
+                dragStartLocation: ScreenPoint(x: 2100, y: 988),
+                isSinglePointClick: true,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: "AXPopUpButton",
+                anyHitMatchesAddressBar: false,
+                hasAnyPointerHits: true
+            )
+        )
+        //    - Legitimate click inside Omnibox AXTextField or its 5pt pill padding (`AXGroup`) -> true
+        XCTAssertTrue(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: false,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: ScreenPoint(x: 2100, y: 988),
+                dragStartLocation: ScreenPoint(x: 2100, y: 988),
+                isSinglePointClick: true,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: "AXTextField",
+                anyHitMatchesAddressBar: true,
+                hasAnyPointerHits: true
+            )
+        )
+        XCTAssertTrue(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: false,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: ScreenPoint(x: 2100, y: 1002),
+                dragStartLocation: ScreenPoint(x: 2100, y: 1002),
+                isSinglePointClick: true,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: "AXGroup",
+                anyHitMatchesAddressBar: false,
+                hasAnyPointerHits: true
+            )
+        )
+        //    - Keyboard `.manual` trigger omits mouseLocation -> true
+        XCTAssertTrue(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: false,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: nil,
+                dragStartLocation: nil,
+                isSinglePointClick: false,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: nil,
+                anyHitMatchesAddressBar: false,
+                hasAnyPointerHits: false
+            )
+        )
+        //    - Non-empty selection: true only when selection came from the address bar itself
+        XCTAssertTrue(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: true,
+                selectedElementMatchesAddressBar: true,
+                mouseLocation: ScreenPoint(x: 2100, y: 800),
+                dragStartLocation: ScreenPoint(x: 2100, y: 988),
+                isSinglePointClick: false,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: "AXWebArea",
+                anyHitMatchesAddressBar: false,
+                hasAnyPointerHits: true
+            )
+        )
+        XCTAssertFalse(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: true,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: ScreenPoint(x: 2100, y: 600),
+                dragStartLocation: ScreenPoint(x: 2000, y: 600),
+                isSinglePointClick: false,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: "AXWebArea",
+                anyHitMatchesAddressBar: false,
+                hasAnyPointerHits: true
+            )
+        )
+        //    - Pointer click (`mouseLocation != nil`) when both AX bounds and pointer hit-testing fail mid-animation
+        //      (`addressBarAppKitBounds == nil`, `hasAnyPointerHits == false`) MUST fail closed (`false`), never open!
+        XCTAssertFalse(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: false,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: faviconClickPoint,
+                dragStartLocation: faviconClickPoint,
+                isSinglePointClick: true,
+                addressBarAppKitBounds: nil,
+                primaryHitRole: nil,
+                anyHitMatchesAddressBar: false,
+                hasAnyPointerHits: false
+            ),
+            "Missing address-bar bounds + missed pointer hit-test on a pointer trigger must return false"
+        )
+        //    - Slipping off an inline/adjacent button (`effectiveDownBlockedRole == "AXButton"`) into Omnibox -> false
+        XCTAssertFalse(
+            SystemAccessibilityInspector.evaluateAddressBarTargeting(
+                hasNonEmptySelection: false,
+                selectedElementMatchesAddressBar: false,
+                mouseLocation: ScreenPoint(x: 2100, y: 988),
+                dragStartLocation: ScreenPoint(x: 2097, y: 988),
+                isSinglePointClick: true,
+                addressBarAppKitBounds: omniboxAppKitBounds,
+                primaryHitRole: "AXTextField",
+                effectiveDownBlockedRole: "AXButton",
+                anyHitMatchesAddressBar: true,
+                hasAnyPointerHits: true
+            )
+        )
+
+        // 2. When AX hit-testing fails mid-animation (`pointerHitEditabilities: []`) on a pointer trigger,
+        //    focused element bounds that exclude `mouseLocation` (or are unavailable) must NOT mark the click editable.
+        let missedHitTestOutsideOmnibox = SystemAccessibilityInspector.AXTargetEditabilityInput(
+            hasNonEmptySelection: false,
+            selectedElementEditable: false,
+            selectionBoundsHitEditable: nil,
+            pointerHitEditabilities: [],
+            dragStartHitEditable: nil,
+            focusedEditable: true,
+            focusedEqualsSelected: false,
+            focusedHasConfirmedEmptySelection: true,
+            focusedBoundsIntersectsSelectionBounds: nil,
+            focusedMatchesAnyPointerHit: false,
+            candidatePointsEmpty: false,
+            focusedContainsMouseLocation: false,
+            focusedExcludesMouseLocation: true,
+            focusedIsTinyProxyWithNonBlockedHit: false
+        )
+        XCTAssertFalse(SystemAccessibilityInspector.evaluateTargetEditability(missedHitTestOutsideOmnibox))
+
+        // 3. Defense-in-depth in SelectionGrabEngine:
+        //    (a) Stray `.addressBar` / `.hold` with non-editable `AXGroup` under pointer -> nil, 0 copies.
+        //    (b) Timed-out / empty AX probe (`axRole == nil, isEditable == false, isAddressBarFocused == false`)
+        //        on `.addressBar` with optimistic `environment.isAddressBarFocused == true` -> nil, 0 copies.
+        //    (c) 4.5pt trackpad micro-drag (`.drag`) on Chrome 159's tab-strip overlay resolved to `"AXTabGroup"` -> nil, 0 copies.
+        let backend = InMemoryPasteboardBackend(
+            initialItems: [
+                PasteboardItemSnapshot(payloadsByType: [
+                    PasteboardController.plainTextType: Data("Clipboard URL".utf8)
+                ])
+            ],
+            initialChangeCount: 1
+        )
+        let pasteboard = PasteboardController(backend: backend)
+        let copyCalls = OSAllocatedUnfairLock(initialState: 0)
+        let tabStripGroupInspector = MockAccessibilityInspector(
+            probeResult: AccessibilityProbeResult(
+                selectedText: nil,
+                selectionBounds: nil,
+                axRole: "AXGroup",
+                isEditable: false,
+                isAddressBarFocused: false,
+                confirmedEmptySelection: false,
+                capabilities: AccessibilityCapabilities(
+                    canCopy: false,
+                    canCut: false,
+                    canPaste: true,
+                    hasEditCopyMenuItem: true,
+                    editCopyMenuItemEnabled: false
+                )
+            ),
+            onTriggerEditCopy: {
+                copyCalls.withLock { $0 += 1 }
+                return false
+            }
+        )
+        let keyPoster = MockKeyEventPoster {
+            copyCalls.withLock { $0 += 1 }
+            return false
+        }
+        let engine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: tabStripGroupInspector,
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05)
+        )
+
+        for trigger in [TriggerKind.addressBar, .hold] {
+            let result = try await engine.grabSelection(
+                trigger: trigger,
+                preferredStrategies: DefaultsStore.defaultGrabOrder,
+                environment: EnvironmentContext(
+                    bundleIdentifier: "com.google.Chrome",
+                    isAddressBarFocused: trigger == .addressBar,
+                    cursorCategory: .arrow,
+                    mouseLocation: faviconClickPoint,
+                    mouseDownLocation: faviconClickPoint
+                ),
+                cancellation: CancellationToken()
+            )
+            XCTAssertNil(result, "Clicking/holding Chrome tab favicon (\(trigger.rawValue)) must not emit a Paste selection context")
+        }
+
+        let timedOutProbeEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: nil,
+                    selectionBounds: nil,
+                    axRole: nil,
+                    isEditable: false,
+                    isAddressBarFocused: false,
+                    capabilities: AccessibilityCapabilities(
+                        canCopy: false,
+                        canCut: false,
+                        canPaste: true,
+                        hasEditCopyMenuItem: true,
+                        editCopyMenuItemEnabled: false
+                    )
+                ),
+                onTriggerEditCopy: {
+                    copyCalls.withLock { $0 += 1 }
+                    return false
+                }
+            ),
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05)
+        )
+        let timedOutAddressBarResult = try await timedOutProbeEngine.grabSelection(
+            trigger: .addressBar,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.Chrome",
+                isAddressBarFocused: true,
+                cursorCategory: .arrow,
+                mouseLocation: faviconClickPoint,
+                mouseDownLocation: faviconClickPoint
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(timedOutAddressBarResult, "Timed-out AX probe (axRole == nil) on .addressBar must fail closed instead of emitting Paste")
+
+        let tabGroupOverlayEngine = SelectionGrabEngine(
+            pasteboard: pasteboard,
+            accessibility: MockAccessibilityInspector(
+                probeResult: AccessibilityProbeResult(
+                    selectedText: nil,
+                    selectionBounds: nil,
+                    axRole: "AXTabGroup",
+                    isEditable: false,
+                    isAddressBarFocused: false,
+                    capabilities: AccessibilityCapabilities(
+                        canCopy: false,
+                        canCut: false,
+                        canPaste: true,
+                        hasEditCopyMenuItem: true,
+                        editCopyMenuItemEnabled: false
+                    )
+                ),
+                onTriggerEditCopy: {
+                    copyCalls.withLock { $0 += 1 }
+                    return false
+                }
+            ),
+            keyPoster: keyPoster,
+            configuration: SelectionGrabEngine.Configuration(pasteboardPollTimeout: 0.05)
+        )
+        let microDragOnFavicon = try await tabGroupOverlayEngine.grabSelection(
+            trigger: .drag,
+            preferredStrategies: DefaultsStore.defaultGrabOrder,
+            environment: EnvironmentContext(
+                bundleIdentifier: "com.google.Chrome",
+                cursorCategory: .arrow,
+                mouseLocation: ScreenPoint(x: 2876.5, y: 1030),
+                mouseDownLocation: faviconClickPoint
+            ),
+            cancellation: CancellationToken()
+        )
+        XCTAssertNil(microDragOnFavicon)
+        XCTAssertEqual(copyCalls.withLock { $0 }, 0, "Rejected tab-strip click/micro-drag must not invoke synthetic Copy or blind Cmd+C")
+    }
 }

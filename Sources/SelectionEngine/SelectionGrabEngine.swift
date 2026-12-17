@@ -249,6 +249,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         let text: String?
         let range: AXValue?
         let markerRange: CFTypeRef?
+        var effectiveRoleOverride: String? = nil
     }
 
     private static let editMenuTitles: Set<String> = [
@@ -375,6 +376,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         // targets `[mouseLocation, dragStartLocation, midpoint]`) FIRST so menu-heavy apps, Chrome's
         // deep toolbar/tab hierarchy, and out-of-bounds drag releases never starve selection extraction.
         var selectedElement: AXUIElement?
+        var selectedEffectiveRoleOverride: String?
         var selectedText: String?
         var selectedRangeValue: AXValue?
         var selectedMarkerRange: CFTypeRef?
@@ -434,7 +436,15 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                             markerRange: directExtracted.markerRange
                         )
                     }
-                    let directRole = self.copyStringAttribute(directHit, attribute: AXAttr.role)
+                    let rawDirectRole = self.copyStringAttribute(directHit, attribute: AXAttr.role)
+                    let resolvedBlockedDirectRole = self.resolveEffectiveBlockedHitRole(
+                        for: directHit,
+                        quartzPoint: quartzPt,
+                        stopAt: nil,
+                        deadline: deadline,
+                        perElementTimeout: Float(timeout)
+                    )
+                    let directRole = resolvedBlockedDirectRole ?? rawDirectRole
                     if let directRole, BuiltInPolicyCatalog.blockedAXRoles.contains(directRole) {
                         if directRole != "AXButton" {
                             if let focused = self.copyElementAttribute(appElement, attribute: AXAttr.focusedUIElement) {
@@ -448,7 +458,8 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                                 element: directHit,
                                 text: nil,
                                 range: directExtracted.range,
-                                markerRange: directExtracted.markerRange
+                                markerRange: directExtracted.markerRange,
+                                effectiveRoleOverride: resolvedBlockedDirectRole
                             )
                         }
                         isSinglePointBlockedButtonHit = true
@@ -594,7 +605,19 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                             markerRange: extracted.markerRange
                         )
                     }
-                    hitRole = self.copyStringAttribute(hit, attribute: AXAttr.role)
+                    let rawHitRole = self.copyStringAttribute(hit, attribute: AXAttr.role)
+                    if isSinglePointClick {
+                        let resolvedBlocked = self.resolveEffectiveBlockedHitRole(
+                            for: hit,
+                            quartzPoint: quartzPt,
+                            stopAt: focusedUIElement,
+                            deadline: deadline,
+                            perElementTimeout: Float(timeout)
+                        )
+                        hitRole = resolvedBlocked ?? rawHitRole
+                    } else {
+                        hitRole = rawHitRole
+                    }
                 }
 
                 if let ancestorMatch = self.extractSelectedTextFromAncestors(
@@ -612,11 +635,15 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                         ? Self.shouldPreferSinglePointHitFallback(currentFallbackRole: fallbackRole, candidateHitRole: hitRole)
                         : Self.shouldPreferHitFallback(currentFallbackRole: fallbackRole, candidateHitRole: hitRole))
                 if preferHit {
+                    let roleOverride: String? = (isSinglePointClick && hitRole.map { BuiltInPolicyCatalog.blockedAXRoles.contains($0) } == true)
+                        ? hitRole
+                        : nil
                     fallbackFocused = FocusedExtraction(
                         element: hit,
                         text: nil,
                         range: extracted.range,
-                        markerRange: extracted.markerRange
+                        markerRange: extracted.markerRange,
+                        effectiveRoleOverride: roleOverride
                     )
                     fallbackRole = hitRole
                 }
@@ -630,9 +657,21 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
 
         if let initial = probeSelectionCandidates() {
             selectedElement = initial.element
+            selectedEffectiveRoleOverride = initial.effectiveRoleOverride
             selectedText = initial.text
             selectedRangeValue = initial.range
             selectedMarkerRange = initial.markerRange
+        }
+
+        let isNonButtonBlockedChromeSingleClick: () -> Bool = {
+            guard isSinglePointClick,
+                  selectedText == nil || selectedText?.isEmpty == true else {
+                return false
+            }
+            let candidateRole = selectedEffectiveRoleOverride
+                ?? selectedElement.flatMap { self.copyStringAttribute($0, attribute: AXAttr.role) }
+            guard let candidateRole else { return false }
+            return BuiltInPolicyCatalog.blockedAXRoles.contains(candidateRole) && candidateRole != "AXButton"
         }
 
         // 2. For Chromium/Electron apps whose AX tree stays dormant until activated, enable
@@ -691,6 +730,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
             hasEnhancedAX = activation.hasEnhancedUserInterface
             if let recovered = activation.payload {
                 selectedElement = recovered.element
+                selectedEffectiveRoleOverride = nil
                 selectedText = recovered.text
                 selectedRangeValue = recovered.range
                 selectedMarkerRange = recovered.markerRange
@@ -700,12 +740,14 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                 // even when no text is selected (e.g. first empty-input Hold or Address Bar click).
                 if let refreshed = probeSelectionCandidates() {
                     selectedElement = refreshed.element
+                    selectedEffectiveRoleOverride = refreshed.effectiveRoleOverride
                     selectedText = refreshed.text
                     selectedRangeValue = refreshed.range
                     selectedMarkerRange = refreshed.markerRange
                 }
             } else if isEnhancedAXTarget,
                       activation.activatedAttribute == nil,
+                      !isNonButtonBlockedChromeSingleClick(),
                       CFAbsoluteTimeGetCurrent() < deadline {
                 // Enhanced AX was already active, but the event monitor can deliver `mouseUp`
                 // milliseconds before Chrome's Blink renderer finishes committing double-click
@@ -718,6 +760,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                        let text = settled.text,
                        !text.isEmpty {
                         selectedElement = settled.element
+                        selectedEffectiveRoleOverride = nil
                         selectedText = text
                         selectedRangeValue = settled.range
                         selectedMarkerRange = settled.markerRange
@@ -747,6 +790,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         // empty selection (preventing stale selections in unfocused panes from being captured).
         if (selectedText == nil || selectedText?.isEmpty == true),
            !preBFSConfirmedEmpty,
+           !isNonButtonBlockedChromeSingleClick(),
            CFAbsoluteTimeGetCurrent() < deadline {
             let rootElement = copyElementAttribute(appElement, attribute: AXAttr.focusedWindow)
                 ?? copyElementAttribute(appElement, attribute: AXAttr.mainWindow)
@@ -762,6 +806,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                 perElementTimeout: Float(timeout)
             ) {
                 selectedElement = found.element
+                selectedEffectiveRoleOverride = nil
                 selectedText = found.text
                 selectedRangeValue = found.range
                 selectedMarkerRange = found.markerRange
@@ -773,7 +818,8 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         let capabilities = inspectMenuBarCapabilities(appElement: appElement, deadline: menuDeadline)
 
         let target = selectedElement ?? focusedUIElement
-        let role = target.flatMap { copyStringAttribute($0, attribute: AXAttr.role) }
+        let rawRole = target.flatMap { copyStringAttribute($0, attribute: AXAttr.role) }
+        let role = ((selectedText == nil || selectedText?.isEmpty == true) ? selectedEffectiveRoleOverride : nil) ?? rawRole
         let subrole = target.flatMap { copyStringAttribute($0, attribute: AXAttr.subrole) }
         let isSecure = sawSecureField || (subrole == "AXSecureTextField")
         var hasNonEmptySelection = selectedText.map { !$0.isEmpty } ?? false
@@ -818,14 +864,28 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
             hitElements: hitElements,
             candidatePoints: candidatePoints,
             hasDistinctDragStart: candidatePoints.count >= 2 && dragStartLocation != nil,
+            isSinglePointClick: isSinglePointClick,
             selectionBounds: bounds,
             hasNonEmptySelection: hasNonEmptySelection,
             mouseLocation: mouseLocation,
+            dragStartLocation: dragStartLocation,
             deadline: editDeadline,
             perElementTimeout: Float(timeout)
         )
-        let isAddressBar = detectAddressBar(element: target, role: role)
-            || (focusedUIElement.map { detectAddressBar(element: $0, role: copyStringAttribute($0, attribute: AXAttr.role)) } ?? false)
+        let isAddressBar = !isSecure && resolveAddressBarFocused(
+            appElement: appElement,
+            target: target,
+            targetRole: role,
+            selectedElement: selectedElement,
+            focusedElement: focusedUIElement,
+            hitElements: hitElements,
+            hasNonEmptySelection: hasNonEmptySelection,
+            mouseLocation: mouseLocation,
+            dragStartLocation: dragStartLocation,
+            isSinglePointClick: isSinglePointClick,
+            deadline: editDeadline,
+            perElementTimeout: Float(timeout)
+        )
         let confirmedEmptySelection = !isSecure && !hasNonEmptySelection && (preBFSConfirmedEmpty || zeroVisualBoundsCleared)
 
         if target != nil, !isSecure, bounds == nil, !hasNonEmptySelection,
@@ -1524,6 +1584,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         let focusedMatchesAnyPointerHit: Bool
         let candidatePointsEmpty: Bool
         let focusedContainsMouseLocation: Bool
+        var focusedExcludesMouseLocation: Bool = false
         let focusedIsTinyProxyWithNonBlockedHit: Bool
     }
 
@@ -1602,7 +1663,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         guard input.focusedEditable else {
             return false
         }
-        if input.candidatePointsEmpty || input.pointerHitEditabilities.isEmpty {
+        if input.candidatePointsEmpty || (input.pointerHitEditabilities.isEmpty && !input.focusedExcludesMouseLocation) {
             return true
         }
         if input.focusedMatchesAnyPointerHit {
@@ -1627,9 +1688,11 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         hitElements: [AXUIElement],
         candidatePoints: [ScreenPoint],
         hasDistinctDragStart: Bool,
+        isSinglePointClick: Bool,
         selectionBounds: ScreenRect?,
         hasNonEmptySelection: Bool,
         mouseLocation: ScreenPoint?,
+        dragStartLocation: ScreenPoint?,
         deadline: CFAbsoluteTime,
         perElementTimeout: Float
     ) -> Bool {
@@ -1802,23 +1865,72 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
             CFEqual($0, focusedElement) || isAncestor(focusedElement, of: $0, deadline: deadline)
         }
         var focusedContainsMouseLocation = false
+        var focusedExcludesMouseLocation = false
         var focusedIsTinyProxyWithNonBlockedHit = false
-        if !candidatePoints.isEmpty, !hitElements.isEmpty, !focusedMatchesAnyPointerHit,
-           let bounds = extractElementBounds(from: focusedElement) {
-            if let mouseLocation,
-               bounds.cgRect.insetBy(dx: -4, dy: -4).contains(mouseLocation.cgPoint) {
-                focusedContainsMouseLocation = true
-            } else if bounds.width <= 8 || bounds.height <= 8,
-                      isPointWithinTinyProxyEditorPane(
-                          mouseLocation,
-                          proxyElement: focusedElement,
-                          deadline: deadline,
-                          perElementTimeout: perElementTimeout
-                      ) {
-                let primaryHitRole = hitElements.first.flatMap { copyStringAttribute($0, attribute: AXAttr.role) }
-                if primaryHitRole.map({ !BuiltInPolicyCatalog.blockedAXRoles.contains($0) }) != false {
-                    focusedIsTinyProxyWithNonBlockedHit = true
+        let clickQuartzPt = mouseLocation.map { ScreenCoordinateConverter.appKitToQuartz(point: $0) }
+        let primaryHitBlockedRole = hitElements.first.flatMap { firstHit in
+            resolveEffectiveBlockedHitRole(
+                for: firstHit,
+                quartzPoint: clickQuartzPt,
+                stopAt: focusedElement,
+                deadline: deadline,
+                perElementTimeout: perElementTimeout
+            )
+        }
+        var hasBlockedPrimaryHit = primaryHitBlockedRole.map { BuiltInPolicyCatalog.blockedAXRoles.contains($0) } ?? false
+        if !hasBlockedPrimaryHit,
+           isSinglePointClick,
+           let clickPt = mouseLocation,
+           let startPt = dragStartLocation,
+           hypot(clickPt.x - startPt.x, clickPt.y - startPt.y) >= 1.0,
+           CFAbsoluteTimeGetCurrent() < deadline,
+           let downHit = hitTestPoint(appElement: appElement, point: startPt, perElementTimeout: perElementTimeout) {
+            let downQuartzPt = ScreenCoordinateConverter.appKitToQuartz(point: startPt)
+            if let downBlockedRole = resolveEffectiveBlockedHitRole(
+                for: downHit,
+                quartzPoint: downQuartzPt,
+                stopAt: focusedElement,
+                deadline: deadline,
+                perElementTimeout: perElementTimeout
+            ), BuiltInPolicyCatalog.blockedAXRoles.contains(downBlockedRole) {
+                hasBlockedPrimaryHit = true
+            }
+        }
+        if !candidatePoints.isEmpty, !focusedMatchesAnyPointerHit {
+            if let bounds = extractElementBounds(from: focusedElement) {
+                let hitRect = bounds.cgRect.insetBy(
+                    dx: -CGFloat(AddressBarClickPolicy.pillHorizontalPadding),
+                    dy: -CGFloat(AddressBarClickPolicy.pillVerticalPadding)
+                )
+                let startInsideOrAbsent = !isSinglePointClick
+                    || dragStartLocation.map { hitRect.contains($0.cgPoint) } != false
+                if let mouseLocation,
+                   hitRect.contains(mouseLocation.cgPoint) {
+                    if !hasBlockedPrimaryHit && startInsideOrAbsent {
+                        focusedContainsMouseLocation = true
+                    } else {
+                        focusedExcludesMouseLocation = true
+                    }
+                } else if bounds.width <= 8 || bounds.height <= 8 {
+                    if isPointWithinTinyProxyEditorPane(
+                        mouseLocation,
+                        proxyElement: focusedElement,
+                        deadline: deadline,
+                        perElementTimeout: perElementTimeout
+                    ) {
+                        if !hasBlockedPrimaryHit {
+                            focusedIsTinyProxyWithNonBlockedHit = true
+                        } else {
+                            focusedExcludesMouseLocation = true
+                        }
+                    } else {
+                        focusedExcludesMouseLocation = true
+                    }
+                } else if mouseLocation != nil {
+                    focusedExcludesMouseLocation = true
                 }
+            } else if mouseLocation != nil {
+                focusedExcludesMouseLocation = true
             }
         }
         return Self.evaluateTargetEditability(
@@ -1835,6 +1947,7 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
                 focusedMatchesAnyPointerHit: focusedMatchesAnyPointerHit,
                 candidatePointsEmpty: candidatePoints.isEmpty,
                 focusedContainsMouseLocation: focusedContainsMouseLocation,
+                focusedExcludesMouseLocation: focusedExcludesMouseLocation,
                 focusedIsTinyProxyWithNonBlockedHit: focusedIsTinyProxyWithNonBlockedHit
             )
         )
@@ -1855,12 +1968,15 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
             }
             AXUIElementSetMessagingTimeout(parent, perElementTimeout)
             let parentRole = copyStringAttribute(parent, attribute: AXAttr.role)
-            if parentRole == "AXWebArea" || parentRole == "AXWindow" || parentRole == "AXApplication" {
+            if parentRole == "AXApplication" {
                 break
             }
             if let ancestorBounds = extractElementBounds(from: parent),
                ancestorBounds.width > 24 && ancestorBounds.height > 24 {
                 return ancestorBounds.cgRect.insetBy(dx: -8, dy: -8).contains(point.cgPoint)
+            }
+            if parentRole == "AXWebArea" || parentRole == "AXWindow" {
+                break
             }
             current = parent
         }
@@ -2643,15 +2759,224 @@ public final class SystemAccessibilityInspector: AccessibilityInspecting, Sendab
         return ScreenCoordinateConverter.quartzToAppKit(rect: quartzRect)
     }
 
-    private func detectAddressBar(element: AXUIElement?, role: String?) -> Bool {
-        guard let element, role == "AXTextField" || role == "AXComboBox" else {
+    /// Pure geometric and hit-role gate verifying whether a detected address-bar element is
+    /// genuinely targeted by the current trigger (preventing an auto-focused or previously focused
+    /// browser address bar from hijacking clicks/holds on tabs, the `+` New Tab button, or other chrome).
+    internal static func evaluateAddressBarTargeting(
+        hasNonEmptySelection: Bool,
+        selectedElementMatchesAddressBar: Bool,
+        mouseLocation: ScreenPoint?,
+        dragStartLocation: ScreenPoint?,
+        isSinglePointClick: Bool,
+        addressBarAppKitBounds: ScreenRect?,
+        primaryHitRole: String?,
+        effectiveDownBlockedRole: String? = nil,
+        anyHitMatchesAddressBar: Bool,
+        hasAnyPointerHits: Bool
+    ) -> Bool {
+        _ = hasAnyPointerHits
+        if hasNonEmptySelection {
+            return selectedElementMatchesAddressBar
+        }
+        guard let clickPoint = mouseLocation else {
+            return true
+        }
+        if let primaryHitRole, BuiltInPolicyCatalog.blockedAXRoles.contains(primaryHitRole) {
             return false
         }
-        let identifier = (copyStringAttribute(element, attribute: AXAttr.identifier) ?? "").lowercased()
-        let desc = (copyStringAttribute(element, attribute: AXAttr.description) ?? "").lowercased()
-        let title = (copyStringAttribute(element, attribute: AXAttr.title) ?? "").lowercased()
-        let combined = "\(identifier) \(desc) \(title)"
-        return combined.contains("address") || combined.contains("location") || combined.contains("url")
+        if let effectiveDownBlockedRole, BuiltInPolicyCatalog.blockedAXRoles.contains(effectiveDownBlockedRole) {
+            return false
+        }
+        if let bounds = addressBarAppKitBounds,
+           bounds.width > 0,
+           bounds.height > 0 {
+            let hitRect = bounds.cgRect.insetBy(
+                dx: -CGFloat(AddressBarClickPolicy.pillHorizontalPadding),
+                dy: -CGFloat(AddressBarClickPolicy.pillVerticalPadding)
+            )
+            guard hitRect.contains(clickPoint.cgPoint) else {
+                return false
+            }
+            if isSinglePointClick, let startPoint = dragStartLocation, !hitRect.contains(startPoint.cgPoint) {
+                return false
+            }
+            return true
+        }
+        if isSinglePointClick,
+           let startPoint = dragStartLocation,
+           hypot(clickPoint.x - startPoint.x, clickPoint.y - startPoint.y) > AddressBarClickPolicy.maximumStationaryMovement {
+            return false
+        }
+        return anyHitMatchesAddressBar
+    }
+
+    private func resolveAddressBarFocused(
+        appElement: AXUIElement,
+        target: AXUIElement?,
+        targetRole: String?,
+        selectedElement: AXUIElement?,
+        focusedElement: AXUIElement?,
+        hitElements: [AXUIElement],
+        hasNonEmptySelection: Bool,
+        mouseLocation: ScreenPoint?,
+        dragStartLocation: ScreenPoint?,
+        isSinglePointClick: Bool,
+        deadline: CFAbsoluteTime,
+        perElementTimeout: Float
+    ) -> Bool {
+        let addressBarElement: AXUIElement?
+        if detectAddressBar(element: target, role: targetRole) {
+            addressBarElement = target
+        } else if let focusedElement,
+                  detectAddressBar(element: focusedElement, role: copyStringAttribute(focusedElement, attribute: AXAttr.role)) {
+            addressBarElement = focusedElement
+        } else {
+            return false
+        }
+        guard let addressBarElement else {
+            return false
+        }
+
+        let selectedMatches: Bool
+        if hasNonEmptySelection, let selectedElement {
+            selectedMatches = CFEqual(selectedElement, addressBarElement)
+                || isAncestor(addressBarElement, of: selectedElement, deadline: deadline)
+        } else {
+            selectedMatches = false
+        }
+
+        let clickQuartzPt = mouseLocation.map { ScreenCoordinateConverter.appKitToQuartz(point: $0) }
+        let primaryHitRole = hitElements.first.flatMap { firstHit in
+            resolveEffectiveBlockedHitRole(
+                for: firstHit,
+                quartzPoint: clickQuartzPt,
+                stopAt: addressBarElement,
+                deadline: deadline,
+                perElementTimeout: perElementTimeout
+            ) ?? copyStringAttribute(firstHit, attribute: AXAttr.role)
+        }
+        var effectiveDownBlockedRole: String?
+        if isSinglePointClick,
+           let clickPt = mouseLocation,
+           let startPt = dragStartLocation,
+           hypot(clickPt.x - startPt.x, clickPt.y - startPt.y) >= 1.0,
+           CFAbsoluteTimeGetCurrent() < deadline,
+           let downHit = hitTestPoint(appElement: appElement, point: startPt, perElementTimeout: perElementTimeout) {
+            let downQuartzPt = ScreenCoordinateConverter.appKitToQuartz(point: startPt)
+            effectiveDownBlockedRole = resolveEffectiveBlockedHitRole(
+                for: downHit,
+                quartzPoint: downQuartzPt,
+                stopAt: addressBarElement,
+                deadline: deadline,
+                perElementTimeout: perElementTimeout
+            )
+        }
+        let anyHitMatches = hitElements.contains {
+            CFEqual($0, addressBarElement) || isAncestor(addressBarElement, of: $0, deadline: deadline)
+        }
+        let addrBounds = extractElementBounds(from: addressBarElement)
+
+        return Self.evaluateAddressBarTargeting(
+            hasNonEmptySelection: hasNonEmptySelection,
+            selectedElementMatchesAddressBar: selectedMatches,
+            mouseLocation: mouseLocation,
+            dragStartLocation: dragStartLocation,
+            isSinglePointClick: isSinglePointClick,
+            addressBarAppKitBounds: addrBounds,
+            primaryHitRole: primaryHitRole,
+            effectiveDownBlockedRole: effectiveDownBlockedRole,
+            anyHitMatchesAddressBar: anyHitMatches,
+            hasAnyPointerHits: !hitElements.isEmpty
+        )
+    }
+
+    private func resolveEffectiveBlockedHitRole(
+        for hit: AXUIElement,
+        quartzPoint: CGPoint?,
+        stopAt boundaryElement: AXUIElement?,
+        deadline: CFAbsoluteTime,
+        perElementTimeout: Float
+    ) -> String? {
+        AXUIElementSetMessagingTimeout(hit, perElementTimeout)
+        let directRole = copyStringAttribute(hit, attribute: AXAttr.role)
+        if let directRole, AddressBarClickPolicy.blockedAXRoles.contains(directRole) {
+            return directRole
+        }
+        if let boundaryElement, CFEqual(hit, boundaryElement) {
+            return nil
+        }
+        if AddressBarClickPolicy.isAncestorTraversalBoundaryRole(directRole) {
+            return nil
+        }
+
+        var ancestorRoles: [String] = []
+        var overlaysTabGroupSibling = false
+        var current = hit
+
+        for hop in 0..<8 {
+            guard CFAbsoluteTimeGetCurrent() < deadline,
+                  let parent = copyElementAttribute(current, attribute: AXAttr.parent) else {
+                break
+            }
+            AXUIElementSetMessagingTimeout(parent, perElementTimeout)
+            if let boundaryElement, CFEqual(parent, boundaryElement) {
+                break
+            }
+            let parentRole = copyStringAttribute(parent, attribute: AXAttr.role)
+            if hop == 0,
+               directRole == "AXGroup",
+               parentRole == "AXGroup",
+               copyChildren(hit).isEmpty {
+                let hitQuartzRect = quartzPoint == nil ? extractElementQuartzBounds(from: hit) : nil
+                for sibling in copyChildren(parent).prefix(8) where !CFEqual(sibling, hit) {
+                    guard CFAbsoluteTimeGetCurrent() < deadline else { break }
+                    AXUIElementSetMessagingTimeout(sibling, perElementTimeout)
+                    guard copyStringAttribute(sibling, attribute: AXAttr.role) == "AXTabGroup",
+                          let tabGroupRect = extractElementQuartzBounds(from: sibling),
+                          tabGroupRect.width > 0, tabGroupRect.height > 0 else {
+                        continue
+                    }
+                    if let pt = quartzPoint, tabGroupRect.insetBy(dx: -2.0, dy: -2.0).contains(pt) {
+                        overlaysTabGroupSibling = true
+                        break
+                    } else if let hitRect = hitQuartzRect, tabGroupRect.intersects(hitRect) {
+                        overlaysTabGroupSibling = true
+                        break
+                    }
+                }
+                if overlaysTabGroupSibling {
+                    break
+                }
+            }
+            if let parentRole {
+                if AddressBarClickPolicy.interactiveBlockedAncestorRoles.contains(parentRole) {
+                    ancestorRoles.append(parentRole)
+                    break
+                }
+                if AddressBarClickPolicy.isAncestorTraversalBoundaryRole(parentRole) {
+                    break
+                }
+            }
+            current = parent
+        }
+
+        return AddressBarClickPolicy.resolveEffectiveBlockedHitRole(
+            directRole: directRole,
+            ancestorRolesBeforeBoundary: ancestorRoles,
+            overlaysTabGroupSibling: overlaysTabGroupSibling
+        )
+    }
+
+    private func detectAddressBar(element: AXUIElement?, role: String?) -> Bool {
+        guard let element else {
+            return false
+        }
+        return AddressBarClickPolicy.isAddressBarElement(
+            role: role,
+            identifier: copyStringAttribute(element, attribute: AXAttr.identifier),
+            description: copyStringAttribute(element, attribute: AXAttr.description),
+            title: copyStringAttribute(element, attribute: AXAttr.title)
+        )
     }
 
     private func copyElementAttribute(_ element: AXUIElement, attribute: String) -> AXUIElement? {
@@ -2934,9 +3259,23 @@ public final class SelectionGrabEngine: SelectionGrabbing, Sendable {
         }
 
         var enrichedEnv = environment
-        enrichedEnv.isAddressBarFocused = enrichedEnv.isAddressBarFocused || probe.isAddressBarFocused
+        if probe.isAddressBarFocused {
+            enrichedEnv.isAddressBarFocused = true
+        } else if isPointerTrigger && !probe.isEditable {
+            enrichedEnv.isAddressBarFocused = false
+        }
         if enrichedEnv.windowTitle == nil {
             enrichedEnv.windowTitle = probe.windowTitle
+        }
+
+        if trigger == .addressBar,
+           !probe.isAddressBarFocused,
+           !probe.isEditable,
+           !environment.isEditableField {
+            if probe.axRole != nil
+                || !(probe.capabilities.hasEditCopyMenuItem && probe.capabilities.editCopyMenuItemEnabled) {
+                return nil
+            }
         }
 
         let isEmptySelectionEligible = Self.emptySelectionEligibleTriggers.contains(trigger)

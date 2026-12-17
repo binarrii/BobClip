@@ -153,6 +153,8 @@ public final class SelectionGestureDetector: Sendable {
     private struct State {
         var configOverride: Configuration?
         var isMouseDown = false
+        var usesPhysicalButtonTracking = false
+        var isPhysicallyPressed = false
         var downLocation = ScreenPoint()
         var downTimestamp: TimeInterval = 0
         var downClickCount = 1
@@ -200,6 +202,29 @@ public final class SelectionGestureDetector: Sendable {
         return configProvider()
     }
 
+    /// Synchronously records a physical `leftMouseDown` arrival on the capture callback thread
+    /// before asynchronous window/Accessibility metadata resolution runs.
+    internal func notePhysicalMouseDown() {
+        state.withLock { state in
+            state.usesPhysicalButtonTracking = true
+            state.isPhysicallyPressed = true
+        }
+    }
+
+    /// Synchronously records a physical `leftMouseUp` arrival on the capture callback thread,
+    /// immediately invalidating any pending hold timer generation so slow Accessibility IPC
+    /// during `mouseUp` processing can never cause a phantom `.hold` trigger after release.
+    @discardableResult
+    internal func notePhysicalMouseRelease() -> UInt64? {
+        state.withLock { state in
+            state.usesPhysicalButtonTracking = true
+            state.isPhysicallyPressed = false
+            let active = state.activeHoldGeneration
+            state.activeHoldGeneration = nil
+            return active
+        }
+    }
+
     /// Processes a single raw input event and returns any emitted trigger or hold timer instruction.
     public func process(_ event: RawInputEvent) -> GestureProcessOutput {
         let fallbackConfig = configProvider()
@@ -227,7 +252,8 @@ public final class SelectionGestureDetector: Sendable {
                 state.activeHoldGeneration = nil
 
                 var scheduledHold: PendingHoldTimer?
-                if config.holdEnabled, clickCount == 1, !modifiers.contains(.shift) {
+                let buttonStillHeld = !state.usesPhysicalButtonTracking || state.isPhysicallyPressed
+                if config.holdEnabled, buttonStillHeld, clickCount == 1, !modifiers.contains(.shift) {
                     state.holdGeneration &+= 1
                     let gen = state.holdGeneration
                     state.activeHoldGeneration = gen
@@ -439,7 +465,9 @@ public final class SelectionGestureDetector: Sendable {
         let fallbackConfig = configProvider()
         return state.withLock { state in
             let config = state.configOverride ?? fallbackConfig
+            let buttonStillHeld = !state.usesPhysicalButtonTracking || state.isPhysicallyPressed
             guard config.holdEnabled,
+                  buttonStillHeld,
                   state.isMouseDown,
                   !state.holdFired,
                   state.activeHoldGeneration == generation,
@@ -1338,6 +1366,8 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
         var sawIBeam = false
         var lastSampleTimestamp: TimeInterval = 0
         var activeDownTimestamp: TimeInterval?
+        var activeDownQuartzLocation: CGPoint?
+        var activeDownAppKitLocation: ScreenPoint?
     }
 
     private struct CapturedCGEvent: Sendable {
@@ -1351,6 +1381,9 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
     private final class TapBox: @unchecked Sendable {
         let onEvent: @Sendable (RawInputEvent) -> Void
         let cursorCategoryProvider: @MainActor @Sendable () -> CursorCategory
+        let addressBarEnabledProvider: @Sendable () -> Bool
+        let onPhysicalMouseDown: @Sendable () -> Void
+        let onPhysicalMouseRelease: @Sendable () -> Void
         let dispatchQueue = DispatchQueue(label: "com.bobclip.event-tap.dispatch")
         private let lock = NSLock()
         private let dragSampleState = OSAllocatedUnfairLock(initialState: DragCursorSampleState())
@@ -1361,10 +1394,16 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
 
         init(
             onEvent: @escaping @Sendable (RawInputEvent) -> Void,
-            cursorCategoryProvider: @escaping @MainActor @Sendable () -> CursorCategory
+            cursorCategoryProvider: @escaping @MainActor @Sendable () -> CursorCategory,
+            addressBarEnabledProvider: @escaping @Sendable () -> Bool,
+            onPhysicalMouseDown: @escaping @Sendable () -> Void,
+            onPhysicalMouseRelease: @escaping @Sendable () -> Void
         ) {
             self.onEvent = onEvent
             self.cursorCategoryProvider = cursorCategoryProvider
+            self.addressBarEnabledProvider = addressBarEnabledProvider
+            self.onPhysicalMouseDown = onPhysicalMouseDown
+            self.onPhysicalMouseRelease = onPhysicalMouseRelease
         }
 
         func setTap(_ port: CFMachPort?, source: CFRunLoopSource?) {
@@ -1473,12 +1512,15 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
         func enqueueCGEvent(_ captured: CapturedCGEvent) {
             let handler = onEvent
             let sampleDownTimestamp: TimeInterval?
+            var capturedDownQuartzLocation: CGPoint?
             switch captured.type {
             case .leftMouseDown:
+                onPhysicalMouseDown()
                 dragSampleState.withLock { state in
                     state.sawIBeam = false
                     state.lastSampleTimestamp = captured.timestamp
                     state.activeDownTimestamp = captured.timestamp
+                    state.activeDownQuartzLocation = captured.quartzLocation
                 }
                 sampleDownTimestamp = captured.timestamp
             case .leftMouseDragged:
@@ -1492,18 +1534,28 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
                     return downTs
                 }
             case .leftMouseUp:
-                dragSampleState.withLock { state in
+                onPhysicalMouseRelease()
+                capturedDownQuartzLocation = dragSampleState.withLock { state -> CGPoint? in
+                    let downLoc = state.activeDownQuartzLocation
                     state.sawIBeam = false
                     state.lastSampleTimestamp = 0
                     state.activeDownTimestamp = nil
+                    state.activeDownQuartzLocation = nil
+                    return downLoc
                 }
                 sampleDownTimestamp = nil
             default:
                 sampleDownTimestamp = nil
             }
 
+            let downQuartzLocation = capturedDownQuartzLocation
+            let addressBarEnabled = addressBarEnabledProvider()
             dispatchQueue.async {
-                if let raw = InProcessEventMonitorBackend.buildRawEvent(from: captured) {
+                if let raw = InProcessEventMonitorBackend.buildRawEvent(
+                    from: captured,
+                    downQuartzLocation: downQuartzLocation,
+                    addressBarEnabled: addressBarEnabled
+                ) {
                     handler(raw)
                 }
             }
@@ -1537,7 +1589,14 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
         }
     }
 
+    private struct PhysicalButtonHandlers: Sendable {
+        var onDown: (@Sendable () -> Void)?
+        var onRelease: (@Sendable () -> Void)?
+    }
+
     private let stateLock = NSLock()
+    private let runtimeAddressBarEnabled = OSAllocatedUnfairLock(initialState: true)
+    private let physicalButtonHandlers = OSAllocatedUnfairLock(initialState: PhysicalButtonHandlers())
     private var tapBox: TapBox?
     private var runLoop: CFRunLoop?
     private var runLoopThread: Thread?
@@ -1557,6 +1616,20 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
 
     public var hasPrivilegedEventAccess: Bool {
         stateLock.withLock { privilegedCapture }
+    }
+
+    public func updateConfiguration(_ config: EventMonitorRuntimeConfiguration) async {
+        runtimeAddressBarEnabled.withLock { $0 = config.addressBarEnabled }
+    }
+
+    internal func setPhysicalButtonHandlers(
+        onDown: (@Sendable () -> Void)?,
+        onRelease: (@Sendable () -> Void)?
+    ) {
+        physicalButtonHandlers.withLock { state in
+            state.onDown = onDown
+            state.onRelease = onRelease
+        }
     }
 
     public init(
@@ -1692,7 +1765,21 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
             | (1 << CGEventType.otherMouseDown.rawValue)
             | (1 << CGEventType.scrollWheel.rawValue)
 
-        let box = TapBox(onEvent: onRawEvent, cursorCategoryProvider: cursorCategoryProvider)
+        let box = TapBox(
+            onEvent: onRawEvent,
+            cursorCategoryProvider: cursorCategoryProvider,
+            addressBarEnabledProvider: { [runtimeAddressBarEnabled] in
+                runtimeAddressBarEnabled.withLock { $0 }
+            },
+            onPhysicalMouseDown: { [physicalButtonHandlers] in
+                let cb = physicalButtonHandlers.withLock { $0.onDown }
+                cb?()
+            },
+            onPhysicalMouseRelease: { [physicalButtonHandlers] in
+                let cb = physicalButtonHandlers.withLock { $0.onRelease }
+                cb?()
+            }
+        )
         let userInfo = Unmanaged.passUnretained(box).toOpaque()
         let callback: CGEventTapCallBack = { _, type, cgEvent, userInfo -> Unmanaged<CGEvent>? in
             guard let userInfo else { return Unmanaged.passUnretained(cgEvent) }
@@ -1788,6 +1875,8 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
 
         let queue = fallbackDispatchQueue
         let cursorProvider = cursorCategoryProvider
+        let addressBarEnabledLock = runtimeAddressBarEnabled
+        let buttonHandlersLock = physicalButtonHandlers
         let dragSampleState = OSAllocatedUnfairLock(initialState: DragCursorSampleState())
         let sampleCursorOnMainIfPossible: @Sendable () -> CursorCategory? = {
             guard Thread.isMainThread else { return nil }
@@ -1807,13 +1896,17 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
             let pid = frontmost?.processIdentifier
 
             let sampledCursor: CursorCategory?
+            var capturedDownAppKitLocation: ScreenPoint?
             switch eventType {
             case .leftMouseDown:
+                let onDown = buttonHandlersLock.withLock { $0.onDown }
+                onDown?()
                 let current = sampleCursorOnMainIfPossible()
                 dragSampleState.withLock { state in
                     state.sawIBeam = (current == .iBeam)
                     state.lastSampleTimestamp = timestamp
                     state.activeDownTimestamp = timestamp
+                    state.activeDownAppKitLocation = appKitPoint
                 }
                 sampledCursor = current
             case .leftMouseDragged:
@@ -1833,26 +1926,35 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
                     sampledCursor = nil
                 }
             case .leftMouseUp:
-                dragSampleState.withLock { state in
+                let onRelease = buttonHandlersLock.withLock { $0.onRelease }
+                onRelease?()
+                capturedDownAppKitLocation = dragSampleState.withLock { state -> ScreenPoint? in
+                    let downLoc = state.activeDownAppKitLocation
                     state.sawIBeam = false
                     state.lastSampleTimestamp = 0
                     state.activeDownTimestamp = nil
+                    state.activeDownAppKitLocation = nil
+                    return downLoc
                 }
                 sampledCursor = nil
             default:
                 sampledCursor = nil
             }
 
+            let downAppKitLocation = capturedDownAppKitLocation
+            let addressBarEnabled = addressBarEnabledLock.withLock { $0 }
             queue.async {
                 if let mapped = Self.buildRawEventFromAppKit(
                     type: eventType,
                     location: appKitPoint,
+                    downLocation: downAppKitLocation,
                     modifiers: Self.mapNSFlags(flags),
                     clickCount: clickCount,
                     timestamp: timestamp,
                     bundleIdentifier: bundleId,
                     processIdentifier: pid,
-                    cursorCategory: sampledCursor
+                    cursorCategory: sampledCursor,
+                    addressBarEnabled: addressBarEnabled
                 ) {
                     onRawEvent(mapped)
                 }
@@ -1941,7 +2043,11 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
         }
     }
 
-    private static func buildRawEvent(from captured: CapturedCGEvent) -> RawInputEvent? {
+    private static func buildRawEvent(
+        from captured: CapturedCGEvent,
+        downQuartzLocation: CGPoint? = nil,
+        addressBarEnabled: Bool = true
+    ) -> RawInputEvent? {
         let location = ScreenCoordinateConverter.quartzToAppKit(point: captured.quartzLocation)
         let modifiers = mapCGFlags(captured.flags)
         let clickCount = max(1, captured.clickCount)
@@ -1974,8 +2080,17 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
                     windowNumber: windowInfo?.windowNumber
                 )
             } else {
-                let isAddressBar = (clickCount == 1)
-                    ? isAddressBarFocused(forPID: target.processIdentifier, bundleIdentifier: target.bundleIdentifier)
+                let withinStationaryTolerance = downQuartzLocation.map { down in
+                    hypot(captured.quartzLocation.x - down.x, captured.quartzLocation.y - down.y)
+                        <= AddressBarClickPolicy.maximumStationaryMovement
+                } ?? true
+                let isAddressBar = (addressBarEnabled && clickCount == 1 && withinStationaryTolerance)
+                    ? isAddressBarFocused(
+                        forPID: target.processIdentifier,
+                        bundleIdentifier: target.bundleIdentifier,
+                        quartzClickLocation: captured.quartzLocation,
+                        quartzDownLocation: downQuartzLocation
+                    )
                     : false
                 return .mouseUp(
                     location: location,
@@ -2014,12 +2129,14 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
     private static func buildRawEventFromAppKit(
         type: NSEvent.EventType,
         location: ScreenPoint,
+        downLocation: ScreenPoint? = nil,
         modifiers: ModifierFlags,
         clickCount: Int,
         timestamp: TimeInterval,
         bundleIdentifier: String?,
         processIdentifier: Int32?,
-        cursorCategory: CursorCategory? = nil
+        cursorCategory: CursorCategory? = nil,
+        addressBarEnabled: Bool = true
     ) -> RawInputEvent? {
         switch type {
         case .leftMouseDown:
@@ -2061,8 +2178,17 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
                 windowUnderPointBundleID: windowOwnerBundle,
                 windowContainsPoint: windowInfo?.containsPoint ?? false
             )
-            let isAddressBar = (clickCount == 1)
-                ? isAddressBarFocused(forPID: target.processIdentifier, bundleIdentifier: target.bundleIdentifier)
+            let withinStationaryTolerance = downLocation.map { down in
+                hypot(location.x - down.x, location.y - down.y)
+                    <= AddressBarClickPolicy.maximumStationaryMovement
+            } ?? true
+            let isAddressBar = (addressBarEnabled && clickCount == 1 && withinStationaryTolerance)
+                ? isAddressBarFocused(
+                    forPID: target.processIdentifier,
+                    bundleIdentifier: target.bundleIdentifier,
+                    quartzClickLocation: ScreenCoordinateConverter.appKitToQuartz(point: location),
+                    quartzDownLocation: downLocation.map { ScreenCoordinateConverter.appKitToQuartz(point: $0) }
+                )
                 : false
             return .mouseUp(
                 location: location,
@@ -2135,14 +2261,51 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
         return preferredFallback
     }
 
-    private static func isAddressBarFocused(forPID pid: Int32?, bundleIdentifier: String?) -> Bool {
+    /// Pure geometric and role gate determining whether a single-click at `quartzClickLocation`
+    /// (and optional `quartzDownLocation`) genuinely targeted a focused browser address bar.
+    ///
+    /// Prevents false `.addressBar` triggers when clicking browser chrome outside the address bar
+    /// that either auto-focuses the address bar (e.g. Chrome's `+` New Tab button) or leaves an
+    /// already-focused address bar focused (e.g. tabs, toolbar buttons, inline site-info/bookmark buttons,
+    /// or `AXGroup`/`AXStaticText` children inside blocked buttons/tabs).
+    internal static func isAddressBarClickTargetValid(
+        quartzClickLocation: CGPoint,
+        quartzDownLocation: CGPoint? = nil,
+        addressBarQuartzFrame: CGRect?,
+        directHitRole: String?,
+        ancestorRolesBeforeBoundary: [String] = [],
+        overlaysTabGroupSibling: Bool = false,
+        effectiveDownBlockedRole: String? = nil,
+        hitMatchesOrDescendsFromAddressBar: Bool
+    ) -> Bool {
+        let effectiveClickBlockedRole = AddressBarClickPolicy.resolveEffectiveBlockedHitRole(
+            directRole: directHitRole,
+            ancestorRolesBeforeBoundary: ancestorRolesBeforeBoundary,
+            overlaysTabGroupSibling: overlaysTabGroupSibling
+        )
+        return AddressBarClickPolicy.isClickTargetValid(
+            quartzClickLocation: quartzClickLocation,
+            quartzDownLocation: quartzDownLocation,
+            addressBarQuartzFrame: addressBarQuartzFrame,
+            effectiveClickBlockedRole: effectiveClickBlockedRole,
+            effectiveDownBlockedRole: effectiveDownBlockedRole,
+            hitMatchesOrDescendsFromAddressBar: hitMatchesOrDescendsFromAddressBar
+        )
+    }
+
+    internal static func isAddressBarFocused(
+        forPID pid: Int32?,
+        bundleIdentifier: String?,
+        quartzClickLocation: CGPoint,
+        quartzDownLocation: CGPoint? = nil
+    ) -> Bool {
         guard let pid,
               BuiltInPolicyCatalog.isKnownBrowser(bundleIdentifier: bundleIdentifier),
               AXIsProcessTrusted() else {
             return false
         }
         let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, 0.05)
+        AXUIElementSetMessagingTimeout(appElement, 0.08)
 
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appElement, "AXFocusedUIElement" as CFString, &focusedRef) == .success,
@@ -2151,17 +2314,181 @@ public final class InProcessEventMonitorBackend: InputEventBackend, @unchecked S
             return false
         }
         let focused = unsafeDowncast(ref, to: AXUIElement.self)
-        AXUIElementSetMessagingTimeout(focused, 0.05)
+        AXUIElementSetMessagingTimeout(focused, 0.08)
 
         let role = copyAXString(focused, attribute: "AXRole")
-        guard role == "AXTextField" || role == "AXComboBox" else {
+        guard AddressBarClickPolicy.isAddressBarElement(
+            role: role,
+            identifier: copyAXString(focused, attribute: "AXIdentifier"),
+            description: copyAXString(focused, attribute: "AXDescription"),
+            title: copyAXString(focused, attribute: "AXTitle")
+        ) else {
             return false
         }
-        let identifier = (copyAXString(focused, attribute: "AXIdentifier") ?? "").lowercased()
-        let desc = (copyAXString(focused, attribute: "AXDescription") ?? "").lowercased()
-        let title = (copyAXString(focused, attribute: "AXTitle") ?? "").lowercased()
-        let combined = "\(identifier) \(desc) \(title)"
-        return combined.contains("address") || combined.contains("location") || combined.contains("url")
+
+        let addressBarQuartzFrame = copyAXQuartzRect(focused)
+        if let frame = addressBarQuartzFrame, frame.width > 0, frame.height > 0 {
+            let hitBounds = frame.insetBy(
+                dx: -CGFloat(AddressBarClickPolicy.pillHorizontalPadding),
+                dy: -CGFloat(AddressBarClickPolicy.pillVerticalPadding)
+            )
+            guard hitBounds.contains(quartzClickLocation) else {
+                return false
+            }
+            if let down = quartzDownLocation, !hitBounds.contains(down) {
+                return false
+            }
+        }
+
+        let clickInspection = inspectHitElement(
+            appElement: appElement,
+            focusedAddressBar: focused,
+            quartzPoint: quartzClickLocation
+        )
+
+        var effectiveDownBlockedRole: String?
+        if let down = quartzDownLocation,
+           hypot(quartzClickLocation.x - down.x, quartzClickLocation.y - down.y) >= 1.0 {
+            let downInspection = inspectHitElement(
+                appElement: appElement,
+                focusedAddressBar: focused,
+                quartzPoint: down
+            )
+            effectiveDownBlockedRole = AddressBarClickPolicy.resolveEffectiveBlockedHitRole(
+                directRole: downInspection.directRole,
+                ancestorRolesBeforeBoundary: downInspection.ancestorRolesBeforeBoundary,
+                overlaysTabGroupSibling: downInspection.overlaysTabGroupSibling
+            )
+        }
+
+        return isAddressBarClickTargetValid(
+            quartzClickLocation: quartzClickLocation,
+            quartzDownLocation: quartzDownLocation,
+            addressBarQuartzFrame: addressBarQuartzFrame,
+            directHitRole: clickInspection.directRole,
+            ancestorRolesBeforeBoundary: clickInspection.ancestorRolesBeforeBoundary,
+            overlaysTabGroupSibling: clickInspection.overlaysTabGroupSibling,
+            effectiveDownBlockedRole: effectiveDownBlockedRole,
+            hitMatchesOrDescendsFromAddressBar: clickInspection.matchesOrDescendsFromFocused
+        )
+    }
+
+    private static func inspectHitElement(
+        appElement: AXUIElement,
+        focusedAddressBar: AXUIElement,
+        quartzPoint: CGPoint
+    ) -> (
+        directRole: String?,
+        ancestorRolesBeforeBoundary: [String],
+        overlaysTabGroupSibling: Bool,
+        matchesOrDescendsFromFocused: Bool
+    ) {
+        var hitRef: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(
+            appElement,
+            Float(quartzPoint.x),
+            Float(quartzPoint.y),
+            &hitRef
+        ) == .success, let hit = hitRef else {
+            return (nil, [], false, false)
+        }
+        AXUIElementSetMessagingTimeout(hit, 0.05)
+        let directRole = copyAXString(hit, attribute: "AXRole")
+        let matchesFocusedDirectly = CFEqual(hit, focusedAddressBar)
+        if let directRole, AddressBarClickPolicy.blockedAXRoles.contains(directRole) {
+            return (directRole, [], false, matchesFocusedDirectly)
+        }
+        if matchesFocusedDirectly || AddressBarClickPolicy.isAncestorTraversalBoundaryRole(directRole) {
+            return (directRole, [], false, matchesFocusedDirectly)
+        }
+
+        var ancestorRoles: [String] = []
+        var overlaysTabGroupSibling = false
+        var matchesFocused = false
+        var hitBoundary = false
+        var current = hit
+
+        for hop in 0..<8 {
+            var parentRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(current, "AXParent" as CFString, &parentRef) == .success,
+                  let pRef = parentRef,
+                  CFGetTypeID(pRef) == AXUIElementGetTypeID() else {
+                break
+            }
+            let parent = unsafeDowncast(pRef, to: AXUIElement.self)
+            AXUIElementSetMessagingTimeout(parent, 0.05)
+            if CFEqual(parent, focusedAddressBar) {
+                matchesFocused = true
+                break
+            }
+            let parentRole = copyAXString(parent, attribute: "AXRole")
+            if hop == 0,
+               directRole == "AXGroup",
+               parentRole == "AXGroup",
+               copyAXChildren(hit).isEmpty {
+                for sibling in copyAXChildren(parent).prefix(8) where !CFEqual(sibling, hit) {
+                    AXUIElementSetMessagingTimeout(sibling, 0.05)
+                    if copyAXString(sibling, attribute: "AXRole") == "AXTabGroup",
+                       let tabGroupRect = copyAXQuartzRect(sibling),
+                       tabGroupRect.insetBy(dx: -2.0, dy: -2.0).contains(quartzPoint) {
+                        overlaysTabGroupSibling = true
+                        break
+                    }
+                }
+                if overlaysTabGroupSibling {
+                    break
+                }
+            }
+            if !hitBoundary, let parentRole {
+                if AddressBarClickPolicy.interactiveBlockedAncestorRoles.contains(parentRole) {
+                    ancestorRoles.append(parentRole)
+                    hitBoundary = true
+                } else if AddressBarClickPolicy.isAncestorTraversalBoundaryRole(parentRole) {
+                    hitBoundary = true
+                }
+            }
+            if hitBoundary && matchesFocused {
+                break
+            }
+            if parentRole == "AXWindow" || parentRole == "AXApplication" {
+                break
+            }
+            current = parent
+        }
+
+        return (directRole, ancestorRoles, overlaysTabGroupSibling, matchesFocused)
+    }
+
+    private static func copyAXChildren(_ element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXChildren" as CFString, &value) == .success,
+              let children = value as? [AXUIElement] else {
+            return []
+        }
+        return children
+    }
+
+    private static func copyAXQuartzRect(_ element: AXUIElement) -> CGRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXPosition" as CFString, &posRef) == .success,
+              let pRef = posRef,
+              CFGetTypeID(pRef) == AXValueGetTypeID(),
+              AXUIElementCopyAttributeValue(element, "AXSize" as CFString, &sizeRef) == .success,
+              let sRef = sizeRef,
+              CFGetTypeID(sRef) == AXValueGetTypeID() else {
+            return nil
+        }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(unsafeDowncast(pRef, to: AXValue.self), .cgPoint, &point),
+              AXValueGetValue(unsafeDowncast(sRef, to: AXValue.self), .cgSize, &size),
+              point.x.isFinite, point.y.isFinite,
+              size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            return nil
+        }
+        return CGRect(origin: point, size: size)
     }
 
     private static func copyAXString(_ element: AXUIElement, attribute: String) -> String? {
@@ -2320,11 +2647,30 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
         if !shouldProceed { return }
 
         let preferOutOfProcess = useOutOfProcessProvider()
+        let initialRuntimeConfig = EventMonitorRuntimeConfiguration(
+            gestureConfig: gestureDetector.currentConfiguration()
+        )
         let rawHandler: @Sendable (RawInputEvent) -> Void = { [weak self] raw in
             self?.handleRawInput(raw)
         }
         let directHandler: @Sendable (SelectionTriggerEvent) -> Void = { [weak self] event in
             self?.publish(event)
+        }
+        let configureInProcessIfApplicable: (any InputEventBackend) async -> Void = { [weak self] backend in
+            if let inProcess = backend as? InProcessEventMonitorBackend {
+                inProcess.setPhysicalButtonHandlers(
+                    onDown: { [weak self] in
+                        self?.gestureDetector.notePhysicalMouseDown()
+                    },
+                    onRelease: { [weak self] in
+                        guard let self else { return }
+                        if let cancelledGen = self.gestureDetector.notePhysicalMouseRelease() {
+                            self.cancelHoldTask(generation: cancelledGen)
+                        }
+                    }
+                )
+            }
+            await backend.updateConfiguration(initialRuntimeConfig)
         }
 
         let selectedBackend: any InputEventBackend
@@ -2339,12 +2685,14 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
                 } catch {
                     await helperBackend.stop()
                     let fallback = inProcessBackendFactory()
+                    await configureInProcessIfApplicable(fallback)
                     try await fallback.start(onRawEvent: rawHandler, onDirectTrigger: directHandler)
                     selectedBackend = fallback
                     selectedKind = .inProcess
                 }
             } else {
                 let inProcess = inProcessBackendFactory()
+                await configureInProcessIfApplicable(inProcess)
                 try await inProcess.start(onRawEvent: rawHandler, onDirectTrigger: directHandler)
                 selectedBackend = inProcess
                 selectedKind = .inProcess
@@ -2412,6 +2760,19 @@ public final class EventMonitorService: EventMonitoring, @unchecked Sendable {
             guard stillActiveSession else { return }
 
             let fallback = self.inProcessBackendFactory()
+            if let inProcess = fallback as? InProcessEventMonitorBackend {
+                inProcess.setPhysicalButtonHandlers(
+                    onDown: { [weak self] in
+                        self?.gestureDetector.notePhysicalMouseDown()
+                    },
+                    onRelease: { [weak self] in
+                        guard let self else { return }
+                        if let cancelledGen = self.gestureDetector.notePhysicalMouseRelease() {
+                            self.cancelHoldTask(generation: cancelledGen)
+                        }
+                    }
+                )
+            }
             do {
                 try await fallback.start(onRawEvent: rawHandler, onDirectTrigger: directHandler)
                 let currentConfig = EventMonitorRuntimeConfiguration(

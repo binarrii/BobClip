@@ -181,6 +181,10 @@ private enum HelperCoordinateConverter {
         ScreenPoint(x: Double(point.x), y: primaryScreenHeight - Double(point.y))
     }
 
+    static func appKitToQuartz(point: ScreenPoint, primaryScreenHeight: Double = primaryScreenHeight()) -> CGPoint {
+        CGPoint(x: point.x, y: primaryScreenHeight - point.y)
+    }
+
     static func quartzToAppKit(rect: CGRect, primaryScreenHeight: Double = primaryScreenHeight()) -> ScreenRect {
         ScreenRect(
             x: Double(rect.origin.x),
@@ -276,7 +280,12 @@ private enum HelperProbeSupport {
         return (frontmostBundleID, frontmostPID)
     }
 
-    static func isAddressBarFocused(forPID pid: Int32?, bundleIdentifier: String?) -> Bool {
+    static func isAddressBarFocused(
+        forPID pid: Int32?,
+        bundleIdentifier: String?,
+        quartzClickLocation: CGPoint,
+        quartzDownLocation: CGPoint? = nil
+    ) -> Bool {
         guard let pid,
               let bundleIdentifier else {
             return false
@@ -288,7 +297,7 @@ private enum HelperProbeSupport {
             return false
         }
         let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, 0.05)
+        AXUIElementSetMessagingTimeout(appElement, 0.08)
 
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appElement, "AXFocusedUIElement" as CFString, &focusedRef) == .success,
@@ -297,17 +306,184 @@ private enum HelperProbeSupport {
             return false
         }
         let focused = unsafeDowncast(ref, to: AXUIElement.self)
-        AXUIElementSetMessagingTimeout(focused, 0.05)
+        AXUIElementSetMessagingTimeout(focused, 0.08)
 
         let role = copyAXString(focused, attribute: "AXRole")
-        guard role == "AXTextField" || role == "AXComboBox" else {
+        guard AddressBarClickPolicy.isAddressBarElement(
+            role: role,
+            identifier: copyAXString(focused, attribute: "AXIdentifier"),
+            description: copyAXString(focused, attribute: "AXDescription"),
+            title: copyAXString(focused, attribute: "AXTitle")
+        ) else {
             return false
         }
-        let identifier = (copyAXString(focused, attribute: "AXIdentifier") ?? "").lowercased()
-        let desc = (copyAXString(focused, attribute: "AXDescription") ?? "").lowercased()
-        let title = (copyAXString(focused, attribute: "AXTitle") ?? "").lowercased()
-        let combined = "\(identifier) \(desc) \(title)"
-        return combined.contains("address") || combined.contains("location") || combined.contains("url")
+
+        let addressBarQuartzFrame = copyAXQuartzRect(focused)
+        if let frame = addressBarQuartzFrame, frame.width > 0, frame.height > 0 {
+            let hitBounds = frame.insetBy(
+                dx: -CGFloat(AddressBarClickPolicy.pillHorizontalPadding),
+                dy: -CGFloat(AddressBarClickPolicy.pillVerticalPadding)
+            )
+            guard hitBounds.contains(quartzClickLocation) else {
+                return false
+            }
+            if let down = quartzDownLocation, !hitBounds.contains(down) {
+                return false
+            }
+        }
+
+        let clickInspection = inspectHitElement(
+            appElement: appElement,
+            focusedAddressBar: focused,
+            quartzPoint: quartzClickLocation
+        )
+        let effectiveClickBlockedRole = AddressBarClickPolicy.resolveEffectiveBlockedHitRole(
+            directRole: clickInspection.directRole,
+            ancestorRolesBeforeBoundary: clickInspection.ancestorRolesBeforeBoundary,
+            overlaysTabGroupSibling: clickInspection.overlaysTabGroupSibling
+        )
+
+        var effectiveDownBlockedRole: String?
+        if let down = quartzDownLocation,
+           hypot(quartzClickLocation.x - down.x, quartzClickLocation.y - down.y) >= 1.0 {
+            let downInspection = inspectHitElement(
+                appElement: appElement,
+                focusedAddressBar: focused,
+                quartzPoint: down
+            )
+            effectiveDownBlockedRole = AddressBarClickPolicy.resolveEffectiveBlockedHitRole(
+                directRole: downInspection.directRole,
+                ancestorRolesBeforeBoundary: downInspection.ancestorRolesBeforeBoundary,
+                overlaysTabGroupSibling: downInspection.overlaysTabGroupSibling
+            )
+        }
+
+        return AddressBarClickPolicy.isClickTargetValid(
+            quartzClickLocation: quartzClickLocation,
+            quartzDownLocation: quartzDownLocation,
+            addressBarQuartzFrame: addressBarQuartzFrame,
+            effectiveClickBlockedRole: effectiveClickBlockedRole,
+            effectiveDownBlockedRole: effectiveDownBlockedRole,
+            hitMatchesOrDescendsFromAddressBar: clickInspection.matchesOrDescendsFromFocused
+        )
+    }
+
+    private static func inspectHitElement(
+        appElement: AXUIElement,
+        focusedAddressBar: AXUIElement,
+        quartzPoint: CGPoint
+    ) -> (
+        directRole: String?,
+        ancestorRolesBeforeBoundary: [String],
+        overlaysTabGroupSibling: Bool,
+        matchesOrDescendsFromFocused: Bool
+    ) {
+        var hitRef: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(
+            appElement,
+            Float(quartzPoint.x),
+            Float(quartzPoint.y),
+            &hitRef
+        ) == .success, let hit = hitRef else {
+            return (nil, [], false, false)
+        }
+        AXUIElementSetMessagingTimeout(hit, 0.05)
+        let directRole = copyAXString(hit, attribute: "AXRole")
+        let matchesFocusedDirectly = CFEqual(hit, focusedAddressBar)
+        if let directRole, AddressBarClickPolicy.blockedAXRoles.contains(directRole) {
+            return (directRole, [], false, matchesFocusedDirectly)
+        }
+        if matchesFocusedDirectly || AddressBarClickPolicy.isAncestorTraversalBoundaryRole(directRole) {
+            return (directRole, [], false, matchesFocusedDirectly)
+        }
+
+        var ancestorRoles: [String] = []
+        var overlaysTabGroupSibling = false
+        var matchesFocused = false
+        var hitBoundary = false
+        var current = hit
+
+        for hop in 0..<8 {
+            var parentRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(current, "AXParent" as CFString, &parentRef) == .success,
+                  let pRef = parentRef,
+                  CFGetTypeID(pRef) == AXUIElementGetTypeID() else {
+                break
+            }
+            let parent = unsafeDowncast(pRef, to: AXUIElement.self)
+            AXUIElementSetMessagingTimeout(parent, 0.05)
+            if CFEqual(parent, focusedAddressBar) {
+                matchesFocused = true
+                break
+            }
+            let parentRole = copyAXString(parent, attribute: "AXRole")
+            if hop == 0,
+               directRole == "AXGroup",
+               parentRole == "AXGroup",
+               copyAXChildren(hit).isEmpty {
+                for sibling in copyAXChildren(parent).prefix(8) where !CFEqual(sibling, hit) {
+                    AXUIElementSetMessagingTimeout(sibling, 0.05)
+                    if copyAXString(sibling, attribute: "AXRole") == "AXTabGroup",
+                       let tabGroupRect = copyAXQuartzRect(sibling),
+                       tabGroupRect.insetBy(dx: -2.0, dy: -2.0).contains(quartzPoint) {
+                        overlaysTabGroupSibling = true
+                        break
+                    }
+                }
+                if overlaysTabGroupSibling {
+                    break
+                }
+            }
+            if !hitBoundary, let parentRole {
+                if AddressBarClickPolicy.interactiveBlockedAncestorRoles.contains(parentRole) {
+                    ancestorRoles.append(parentRole)
+                    hitBoundary = true
+                } else if AddressBarClickPolicy.isAncestorTraversalBoundaryRole(parentRole) {
+                    hitBoundary = true
+                }
+            }
+            if hitBoundary && matchesFocused {
+                break
+            }
+            if parentRole == "AXWindow" || parentRole == "AXApplication" {
+                break
+            }
+            current = parent
+        }
+
+        return (directRole, ancestorRoles, overlaysTabGroupSibling, matchesFocused)
+    }
+
+    private static func copyAXChildren(_ element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXChildren" as CFString, &value) == .success,
+              let children = value as? [AXUIElement] else {
+            return []
+        }
+        return children
+    }
+
+    private static func copyAXQuartzRect(_ element: AXUIElement) -> CGRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXPosition" as CFString, &posRef) == .success,
+              let pRef = posRef,
+              CFGetTypeID(pRef) == AXValueGetTypeID(),
+              AXUIElementCopyAttributeValue(element, "AXSize" as CFString, &sizeRef) == .success,
+              let sRef = sizeRef,
+              CFGetTypeID(sRef) == AXValueGetTypeID() else {
+            return nil
+        }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(unsafeDowncast(pRef, to: AXValue.self), .cgPoint, &point),
+              AXValueGetValue(unsafeDowncast(sRef, to: AXValue.self), .cgSize, &size),
+              point.x.isFinite, point.y.isFinite,
+              size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            return nil
+        }
+        return CGRect(origin: point, size: size)
     }
 
     private static func copyAXString(_ element: AXUIElement, attribute: String) -> String? {
@@ -471,6 +647,7 @@ private final class HelperGestureTracker: @unchecked Sendable {
     private struct State {
         var config: HelperRuntimeConfig
         var isMouseDown = false
+        var isPhysicallyPressed = false
         var downLocation = ScreenPoint()
         var downTimestamp: TimeInterval = 0
         var downClickCount = 1
@@ -517,8 +694,23 @@ private final class HelperGestureTracker: @unchecked Sendable {
         }
     }
 
+    func notePhysicalMouseDown() {
+        state.withLock { state in
+            state.isPhysicallyPressed = true
+        }
+    }
+
+    func notePhysicalMouseRelease() {
+        state.withLock { state in
+            state.isPhysicallyPressed = false
+            state.activeHoldGeneration = nil
+        }
+        cancelHoldTimer()
+    }
+
     func handleMouseDown(
         location: ScreenPoint,
+        timestamp: TimeInterval = Date().timeIntervalSince1970,
         clickCount: Int,
         modifiers: ModifierFlags,
         bundleIdentifier: String?,
@@ -526,7 +718,7 @@ private final class HelperGestureTracker: @unchecked Sendable {
         windowNumber: Int? = nil,
         cursorCategory: CursorCategory? = nil
     ) {
-        let now = Date().timeIntervalSince1970
+        let now = timestamp
         let scheduled: (generation: UInt64, duration: TimeInterval)? = state.withLock { state in
             state.isMouseDown = true
             state.downLocation = location
@@ -545,7 +737,7 @@ private final class HelperGestureTracker: @unchecked Sendable {
             state.holdFired = false
             state.activeHoldGeneration = nil
 
-            if state.config.holdEnabled && clickCount == 1 && !modifiers.contains(.shift) {
+            if state.config.holdEnabled && state.isPhysicallyPressed && clickCount == 1 && !modifiers.contains(.shift) {
                 state.holdGeneration &+= 1
                 state.activeHoldGeneration = state.holdGeneration
                 return (state.holdGeneration, state.config.holdTriggerDuration)
@@ -598,8 +790,35 @@ private final class HelperGestureTracker: @unchecked Sendable {
         }
     }
 
+    func shouldProbeAddressBarOnMouseUp(
+        location: ScreenPoint,
+        clickCount: Int,
+        modifiers: ModifierFlags
+    ) -> (shouldProbe: Bool, downLocation: ScreenPoint?) {
+        state.withLock { state in
+            guard state.isMouseDown else { return (false, nil) }
+            let downLocation = state.downLocation
+            let dist = max(
+                state.maxDistance,
+                hypot(location.x - downLocation.x, location.y - downLocation.y)
+            )
+            let effectiveClickCount = max(clickCount, state.downClickCount)
+            if state.holdFired || !state.config.addressBarEnabled || effectiveClickCount != 1 || dist > 6.0 {
+                return (false, downLocation)
+            }
+            if state.config.shiftClickEnabled && modifiers.contains(.shift) {
+                return (false, downLocation)
+            }
+            if !state.config.requiredModifiers.isEmpty && !modifiers.contains(state.config.requiredModifiers) {
+                return (false, downLocation)
+            }
+            return (true, downLocation)
+        }
+    }
+
     func handleMouseUp(
         location: ScreenPoint,
+        timestamp: TimeInterval = Date().timeIntervalSince1970,
         clickCount: Int,
         modifiers: ModifierFlags,
         bundleIdentifier: String?,
@@ -608,7 +827,7 @@ private final class HelperGestureTracker: @unchecked Sendable {
         windowNumber: Int? = nil
     ) {
         cancelHoldTimer()
-        let now = Date().timeIntervalSince1970
+        let now = timestamp
 
         let emitted: SelectionTriggerEvent? = state.withLock { state in
             state.activeHoldGeneration = nil
@@ -750,6 +969,7 @@ private final class HelperGestureTracker: @unchecked Sendable {
             let now = Date().timeIntervalSince1970
             let event: SelectionTriggerEvent? = self.state.withLock { state in
                 guard state.config.holdEnabled,
+                      state.isPhysicallyPressed,
                       state.isMouseDown,
                       !state.holdFired,
                       state.activeHoldGeneration == generation,
@@ -1289,6 +1509,16 @@ enum EventMonitorMain {
             let quartzLoc = cgEvent.location
             let flags = cgEvent.flags
             let clicks = max(1, Int(cgEvent.getIntegerValueField(.mouseEventClickState)))
+            let eventTimestamp = Date().timeIntervalSince1970
+
+            switch type {
+            case .leftMouseDown:
+                tracker.notePhysicalMouseDown()
+            case .leftMouseUp:
+                tracker.notePhysicalMouseRelease()
+            default:
+                break
+            }
 
             // Keep tap callback free of AppKit/AX/CGWindow calls; dispatch onto serial eventQueue.
             tracker.eventQueue.async {
@@ -1309,6 +1539,7 @@ enum EventMonitorMain {
                     )
                     tracker.handleMouseDown(
                         location: loc,
+                        timestamp: eventTimestamp,
                         clickCount: clicks,
                         modifiers: mods,
                         bundleIdentifier: target.bundleIdentifier,
@@ -1328,11 +1559,25 @@ enum EventMonitorMain {
                         frontmostPID: frontmost?.processIdentifier,
                         windowInfo: windowInfo
                     )
-                    let isAddressBar = (clicks == 1)
-                        ? HelperProbeSupport.isAddressBarFocused(forPID: target.processIdentifier, bundleIdentifier: target.bundleIdentifier)
+                    let probeGate = tracker.shouldProbeAddressBarOnMouseUp(
+                        location: loc,
+                        clickCount: clicks,
+                        modifiers: mods
+                    )
+                    let downQuartz = probeGate.downLocation.map {
+                        HelperCoordinateConverter.appKitToQuartz(point: $0)
+                    }
+                    let isAddressBar = probeGate.shouldProbe
+                        ? HelperProbeSupport.isAddressBarFocused(
+                            forPID: target.processIdentifier,
+                            bundleIdentifier: target.bundleIdentifier,
+                            quartzClickLocation: quartzLoc,
+                            quartzDownLocation: downQuartz
+                        )
                         : false
                     tracker.handleMouseUp(
                         location: loc,
+                        timestamp: eventTimestamp,
                         clickCount: clicks,
                         modifiers: mods,
                         bundleIdentifier: target.bundleIdentifier,
@@ -1446,6 +1691,7 @@ enum EventMonitorMain {
                 let sampledCursor: CursorCategory?
                 switch eventType {
                 case .leftMouseDown:
+                    tracker.notePhysicalMouseDown()
                     let current = sampleCursorOnMainIfPossible()
                     dragCursorState.withLock { state in
                         state.sawIBeam = (current == .iBeam)
@@ -1469,6 +1715,7 @@ enum EventMonitorMain {
                         sampledCursor = nil
                     }
                 case .leftMouseUp:
+                    tracker.notePhysicalMouseRelease()
                     dragCursorState.withLock { state in
                         state.sawIBeam = false
                         state.lastSampleTimestamp = 0
@@ -1492,6 +1739,7 @@ enum EventMonitorMain {
                         )
                         tracker.handleMouseDown(
                             location: loc,
+                            timestamp: timestamp,
                             clickCount: clicks,
                             modifiers: mods,
                             bundleIdentifier: target.bundleIdentifier,
@@ -1515,11 +1763,25 @@ enum EventMonitorMain {
                             frontmostPID: pid,
                             windowInfo: windowInfo
                         )
-                        let isAddressBar = (clicks == 1)
-                            ? HelperProbeSupport.isAddressBarFocused(forPID: target.processIdentifier, bundleIdentifier: target.bundleIdentifier)
+                        let probeGate = tracker.shouldProbeAddressBarOnMouseUp(
+                            location: loc,
+                            clickCount: clicks,
+                            modifiers: mods
+                        )
+                        let downQuartz = probeGate.downLocation.map {
+                            HelperCoordinateConverter.appKitToQuartz(point: $0)
+                        }
+                        let isAddressBar = probeGate.shouldProbe
+                            ? HelperProbeSupport.isAddressBarFocused(
+                                forPID: target.processIdentifier,
+                                bundleIdentifier: target.bundleIdentifier,
+                                quartzClickLocation: HelperCoordinateConverter.appKitToQuartz(point: loc),
+                                quartzDownLocation: downQuartz
+                            )
                             : false
                         tracker.handleMouseUp(
                             location: loc,
+                            timestamp: timestamp,
                             clickCount: clicks,
                             modifiers: mods,
                             bundleIdentifier: target.bundleIdentifier,

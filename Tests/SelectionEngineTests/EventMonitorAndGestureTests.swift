@@ -1357,6 +1357,298 @@ final class EventMonitorAndGestureTests: XCTestCase {
         await service.stop()
     }
 
+    func testAddressBarClickTargetValidationRejectsNewTabFaviconAndButtonsWhilePermittingOmniboxPill() {
+        // Real Chrome top-chrome geometry (Quartz top-left coordinates):
+        // - Tab strip: y = 30..71; `+` New Tab button at (2858, 30, 28x41) -> click at (2872, 50)
+        //   shifts `+` right and places the newly opened tab's favicon at (2872, 50) while auto-focusing Omnibox.
+        // - Omnibox pill `AXGroup`: (1885, 76, 1516x34)
+        // - `View site information` `AXPopUpButton`: (1890, 81, 24x24)
+        // - Omnibox `AXTextField`: (1922, 81, 1435x24)
+        // - `Bookmark this tab` `AXButton`: (3365, 81, 24x24)
+        let omniboxQuartzFrame = CGRect(x: 1922, y: 81, width: 1435, height: 24)
+
+        // 1. Clicking Chrome's `+` New Tab button / newly opened tab favicon at (2872, 50)
+        //    (hitting Chrome's tab-strip overlay `AXGroup`) must NEVER count as an address-bar click.
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 2872, y: 50),
+                quartzDownLocation: CGPoint(x: 2872, y: 50),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXGroup",
+                hitMatchesOrDescendsFromAddressBar: false
+            )
+        )
+
+        // 2. Boundary slip: mouseDown on bottom edge of `+` New Tab button (y = 70.5) slipping 5.9pt
+        //    down onto top pixel of Omnibox pill (y = 76.4) must still be rejected via quartzDownLocation.
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 2872, y: 76.4),
+                quartzDownLocation: CGPoint(x: 2872, y: 70.5),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXGroup",
+                hitMatchesOrDescendsFromAddressBar: false
+            )
+        )
+
+        // 3. Clicking adjacent or inline buttons (`View site information`, `Bookmark this tab`, inline `Translate`)
+        //    must be rejected both by frame bounds and by blocked AX role.
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 1902, y: 92),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXPopUpButton",
+                hitMatchesOrDescendsFromAddressBar: false
+            )
+        )
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 3375, y: 92),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXButton",
+                hitMatchesOrDescendsFromAddressBar: false
+            )
+        )
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 3350, y: 92),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXButton",
+                hitMatchesOrDescendsFromAddressBar: true
+            ),
+            "Inline AXButton inside address bar bounds (e.g. Safari Reload / Chrome action chip) must not trigger .addressBar"
+        )
+
+        // 4. Legitimate single-click inside Omnibox AXTextField (2100, 92) and inside its 5pt pill padding (2100, 78) -> true.
+        XCTAssertTrue(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 2100, y: 92),
+                quartzDownLocation: CGPoint(x: 2100, y: 92),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXTextField",
+                hitMatchesOrDescendsFromAddressBar: true
+            )
+        )
+        XCTAssertTrue(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 2100, y: 78),
+                quartzDownLocation: CGPoint(x: 2100, y: 78),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXGroup",
+                hitMatchesOrDescendsFromAddressBar: false
+            )
+        )
+
+        // 5. Fallback when browser omits AXPosition/AXSize on focused address bar: requires non-blocked hit matching/descending from address bar.
+        XCTAssertTrue(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 400, y: 90),
+                addressBarQuartzFrame: nil,
+                directHitRole: "AXTextField",
+                hitMatchesOrDescendsFromAddressBar: true
+            )
+        )
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 400, y: 50),
+                addressBarQuartzFrame: nil,
+                directHitRole: "AXGroup",
+                hitMatchesOrDescendsFromAddressBar: false
+            )
+        )
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 410, y: 90),
+                quartzDownLocation: CGPoint(x: 400, y: 90),
+                addressBarQuartzFrame: nil,
+                directHitRole: "AXTextField",
+                hitMatchesOrDescendsFromAddressBar: true
+            ),
+            "Missing AX bounds must still reject pointer movement > 6pt"
+        )
+
+        // 6. Presentational child (`AXGroup` / `AXStaticText`) inside an inline or adjacent blocked control
+        //    (`AXButton`, `AXPopUpButton`, `AXRadioButton`, `AXTabGroup`), Chrome 159's tab-strip sibling
+        //    overlay `AXGroup`, or slipping off a blocked button at `mouseDown` must all be rejected,
+        //    while Chrome's Omnibox pill (`AXGroup` inside `AXToolbar`) remains permitted.
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 3350, y: 92),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXGroup",
+                ancestorRolesBeforeBoundary: ["AXButton"],
+                hitMatchesOrDescendsFromAddressBar: true
+            ),
+            "AXGroup child inside an inline AXButton must be rejected via ancestor role"
+        )
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 3350, y: 92),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXStaticText",
+                ancestorRolesBeforeBoundary: ["AXPopUpButton"],
+                hitMatchesOrDescendsFromAddressBar: false
+            )
+        )
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 2872, y: 50),
+                addressBarQuartzFrame: nil,
+                directHitRole: "AXGroup",
+                overlaysTabGroupSibling: true,
+                hitMatchesOrDescendsFromAddressBar: true
+            ),
+            "Chrome 159 tab-strip overlay AXGroup covering a sibling AXTabGroup must resolve to blocked AXTabGroup"
+        )
+        XCTAssertFalse(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 1924, y: 92),
+                quartzDownLocation: CGPoint(x: 1920, y: 92),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXTextField",
+                effectiveDownBlockedRole: "AXPopUpButton",
+                hitMatchesOrDescendsFromAddressBar: true
+            ),
+            "Slipping off an inline/adjacent button at mouseDown into AXTextField at mouseUp must be rejected"
+        )
+        XCTAssertTrue(
+            InProcessEventMonitorBackend.isAddressBarClickTargetValid(
+                quartzClickLocation: CGPoint(x: 2100, y: 78),
+                quartzDownLocation: CGPoint(x: 2100, y: 78),
+                addressBarQuartzFrame: omniboxQuartzFrame,
+                directHitRole: "AXGroup",
+                ancestorRolesBeforeBoundary: ["AXToolbar"],
+                hitMatchesOrDescendsFromAddressBar: false
+            ),
+            "AXToolbar encloses the browser address bar pill itself and must not block Omnibox pill padding"
+        )
+
+        // 7. Multi-display negative Quartz Y coordinates (secondary display arranged above primary screen):
+        let upperDisplayOmnibox = CGRect(x: 420, y: -999, width: 1100, height: 24)
+        let upperPrimaryHeight = 1117.0
+        let upperFaviconAppKit = ScreenCoordinateConverter.quartzToAppKit(
+            point: CGPoint(x: 880, y: -1030),
+            primaryScreenHeight: upperPrimaryHeight
+        )
+        let upperOmniboxAppKit = ScreenCoordinateConverter.quartzToAppKit(
+            point: CGPoint(x: 700, y: -988),
+            primaryScreenHeight: upperPrimaryHeight
+        )
+        XCTAssertFalse(
+            AddressBarClickPolicy.isClickTargetValid(
+                quartzClickLocation: ScreenCoordinateConverter.appKitToQuartz(
+                    point: upperFaviconAppKit,
+                    primaryScreenHeight: upperPrimaryHeight
+                ),
+                addressBarQuartzFrame: upperDisplayOmnibox,
+                effectiveClickBlockedRole: nil,
+                hitMatchesOrDescendsFromAddressBar: false
+            )
+        )
+        XCTAssertTrue(
+            AddressBarClickPolicy.isClickTargetValid(
+                quartzClickLocation: ScreenCoordinateConverter.appKitToQuartz(
+                    point: upperOmniboxAppKit,
+                    primaryScreenHeight: upperPrimaryHeight
+                ),
+                addressBarQuartzFrame: upperDisplayOmnibox,
+                effectiveClickBlockedRole: nil,
+                hitMatchesOrDescendsFromAddressBar: true
+            )
+        )
+    }
+
+    func testPhysicalMouseReleaseImmediatelyPreventsPhantomHoldDuringDelayedMouseUpIPC() async throws {
+        let config = SelectionGestureDetector.Configuration(
+            holdTriggerDuration: 0.06,
+            holdEnabled: true,
+            addressBarEnabled: true
+        )
+        let detector = SelectionGestureDetector(configuration: config)
+        let service = EventMonitorService(
+            gestureDetector: detector,
+            useOutOfProcessProvider: { false },
+            inProcessBackendFactory: { StubInputBackend() },
+            multiClickCoalesceDelayProvider: { 0 }
+        )
+        try await service.start()
+        var iterator = service.events.makeAsyncIterator()
+
+        let clickPt = ScreenPoint(x: 2395, y: 1067)
+
+        // 1. Normal 25ms click (< 60ms hold duration) where physical release happens at t=25ms,
+        //    but async `.mouseUp` delivery is delayed by 110ms (simulating slow AX IPC during Chrome New Tab creation):
+        //    MUST NOT emit a phantom `.hold` trigger while `.mouseUp` is in flight.
+        detector.notePhysicalMouseDown()
+        service.handleRawInput(.mouseDown(
+            location: clickPt,
+            timestamp: 10.000,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.Chrome"
+        ))
+        try await Task.sleep(nanoseconds: 25_000_000)
+        _ = detector.notePhysicalMouseRelease()
+
+        // Wait past the 60ms hold timer deadline before delivering `.mouseUp`.
+        try await Task.sleep(nanoseconds: 90_000_000)
+        service.handleRawInput(.mouseUp(
+            location: clickPt,
+            timestamp: 10.025,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.Chrome",
+            isAddressBarFocused: false
+        ))
+
+        // 2. Ultra-fast 2ms tap where physical down + physical release BOTH occur on the callback thread
+        //    before `.mouseDown` is processed on the async queue: MUST NOT schedule a phantom `.hold`.
+        detector.notePhysicalMouseDown()
+        _ = detector.notePhysicalMouseRelease()
+        service.handleRawInput(.mouseDown(
+            location: clickPt,
+            timestamp: 20.000,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.Chrome"
+        ))
+        try await Task.sleep(nanoseconds: 90_000_000)
+        service.handleRawInput(.mouseUp(
+            location: clickPt,
+            timestamp: 20.002,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.Chrome",
+            isAddressBarFocused: false
+        ))
+
+        // 3. Subsequent genuine physical press-and-hold (button kept physically pressed) MUST still fire `.hold`.
+        let holdPt = ScreenPoint(x: 2100, y: 988)
+        detector.notePhysicalMouseDown()
+        service.handleRawInput(.mouseDown(
+            location: holdPt,
+            timestamp: 30.000,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.Chrome"
+        ))
+
+        let nextTrigger = await iterator.next()
+        XCTAssertEqual(nextTrigger?.kind, .hold, "Only the genuine physical hold may emit; released clicks must never emit phantom .hold")
+        XCTAssertEqual(nextTrigger?.location, holdPt)
+
+        _ = detector.notePhysicalMouseRelease()
+        service.handleRawInput(.mouseUp(
+            location: holdPt,
+            timestamp: 30.120,
+            clickCount: 1,
+            modifiers: [],
+            bundleIdentifier: "com.google.Chrome",
+            isAddressBarFocused: false
+        ))
+        await service.stop()
+    }
+
     private func makeTempMockHelperScript(body: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("bobclip-mock-helper-\(UUID().uuidString)", isDirectory: true)

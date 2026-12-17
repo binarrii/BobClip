@@ -412,3 +412,165 @@ public extension SelectionContext {
         Self.containsVisibleText(text)
     }
 }
+
+/// Canonical, single-source-of-truth Accessibility role and geometry validation policy for
+/// browser address-bar single-clicks across `BobClipEventMonitor`, `InProcessEventMonitorBackend`,
+/// and `SystemAccessibilityInspector`.
+public enum AddressBarClickPolicy: Sendable {
+    /// Horizontal pill-padding tolerance (in points) around the address bar's `AXTextField` frame.
+    public static let pillHorizontalPadding: Double = 6.0
+
+    /// Vertical pill-padding tolerance (in points) around the address bar's `AXTextField` frame.
+    public static let pillVerticalPadding: Double = 5.0
+
+    /// Maximum stationary pointer movement (in points) permitted for `.addressBar` / `.hold` clicks.
+    public static let maximumStationaryMovement: Double = 6.0
+
+    /// Accessibility roles corresponding to non-text chrome where selection/paste triggers are blocked.
+    public static let blockedAXRoles: Set<String> = [
+        "AXButton",
+        "AXCheckBox",
+        "AXMenu",
+        "AXMenuBar",
+        "AXMenuItem",
+        "AXScrollBar",
+        "AXSlider",
+        "AXToolbar",
+        "AXSplitter",
+        "AXTabGroup",
+        "AXTab",
+        "AXDisclosureTriangle",
+        "AXBusyIndicator",
+        "AXProgressIndicator",
+        "AXImage",
+        "AXRadioButton",
+        "AXPopUpButton",
+        "AXMenuButton",
+        "AXIncrementor",
+        "AXColorWell",
+        "AXGrowArea",
+        "AXRuler",
+        "AXRulerMarker",
+        "AXMatte"
+    ]
+
+    /// Interactive blocked control/tab roles that must still block triggers when hit-testing lands
+    /// on a presentational child (`AXGroup`, `AXStaticText`) inside the control.
+    ///
+    /// Deliberately excludes `"AXToolbar"` (which encloses the browser's own address bar and pill)
+    /// and `"AXImage"` (leaf role).
+    public static let interactiveBlockedAncestorRoles: Set<String> = [
+        "AXButton",
+        "AXPopUpButton",
+        "AXMenuButton",
+        "AXRadioButton",
+        "AXTab",
+        "AXTabGroup",
+        "AXCheckBox",
+        "AXMenu",
+        "AXMenuBar",
+        "AXMenuItem",
+        "AXDisclosureTriangle",
+        "AXIncrementor",
+        "AXColorWell",
+        "AXSlider",
+        "AXScrollBar",
+        "AXSplitter",
+        "AXGrowArea"
+    ]
+
+    /// Standard editable text-input Accessibility roles that terminate blocked-ancestor traversal.
+    public static let editableTextControlRoles: Set<String> = [
+        "AXTextField",
+        "AXTextArea",
+        "AXComboBox",
+        "AXSearchField"
+    ]
+
+    /// Returns `true` when `role` is an ancestor traversal boundary (editable text control,
+    /// `AXWebArea`, `AXWindow`, or `AXApplication`).
+    public static func isAncestorTraversalBoundaryRole(_ role: String?) -> Bool {
+        guard let role else { return false }
+        return editableTextControlRoles.contains(role)
+            || role == "AXWebArea"
+            || role == "AXWindow"
+            || role == "AXApplication"
+    }
+
+    /// Returns `true` when an Accessibility element's role and identifier/description/title match
+    /// a browser address bar (`AXTextField` / `AXComboBox` labeled with address/location/url).
+    public static func isAddressBarElement(
+        role: String?,
+        identifier: String?,
+        description: String?,
+        title: String?
+    ) -> Bool {
+        guard role == "AXTextField" || role == "AXComboBox" else {
+            return false
+        }
+        let id = (identifier ?? "").lowercased()
+        let desc = (description ?? "").lowercased()
+        let ttl = (title ?? "").lowercased()
+        let combined = "\(id) \(desc) \(ttl)"
+        return combined.contains("address") || combined.contains("location") || combined.contains("url")
+    }
+
+    /// Resolves the effective blocked Accessibility role for a hit-tested leaf element, accounting
+    /// for presentational children (`AXGroup` / `AXStaticText`) inside blocked interactive controls
+    /// as well as Chromium 159's childless tab-strip overlay `AXGroup` covering a sibling `AXTabGroup`.
+    public static func resolveEffectiveBlockedHitRole(
+        directRole: String?,
+        ancestorRolesBeforeBoundary: [String] = [],
+        overlaysTabGroupSibling: Bool = false
+    ) -> String? {
+        if let directRole, blockedAXRoles.contains(directRole) {
+            return directRole
+        }
+        if overlaysTabGroupSibling {
+            return "AXTabGroup"
+        }
+        for ancestorRole in ancestorRolesBeforeBoundary where interactiveBlockedAncestorRoles.contains(ancestorRole) {
+            return ancestorRole
+        }
+        return nil
+    }
+
+    /// Pure geometric and role gate determining whether a single-click at `quartzClickLocation`
+    /// (and optional `quartzDownLocation`) genuinely targeted a focused browser address bar.
+    public static func isClickTargetValid(
+        quartzClickLocation: CGPoint,
+        quartzDownLocation: CGPoint? = nil,
+        addressBarQuartzFrame: CGRect?,
+        effectiveClickBlockedRole: String?,
+        effectiveDownBlockedRole: String? = nil,
+        hitMatchesOrDescendsFromAddressBar: Bool
+    ) -> Bool {
+        if let clickRole = effectiveClickBlockedRole, blockedAXRoles.contains(clickRole) {
+            return false
+        }
+        if let downRole = effectiveDownBlockedRole, blockedAXRoles.contains(downRole) {
+            return false
+        }
+        if let frame = addressBarQuartzFrame,
+           frame.origin.x.isFinite, frame.origin.y.isFinite,
+           frame.size.width.isFinite, frame.size.height.isFinite,
+           frame.width > 0, frame.height > 0 {
+            let hitBounds = frame.insetBy(
+                dx: -CGFloat(pillHorizontalPadding),
+                dy: -CGFloat(pillVerticalPadding)
+            )
+            guard hitBounds.contains(quartzClickLocation) else {
+                return false
+            }
+            if let down = quartzDownLocation, !hitBounds.contains(down) {
+                return false
+            }
+            return true
+        }
+        if let down = quartzDownLocation,
+           hypot(quartzClickLocation.x - down.x, quartzClickLocation.y - down.y) > maximumStationaryMovement {
+            return false
+        }
+        return hitMatchesOrDescendsFromAddressBar
+    }
+}

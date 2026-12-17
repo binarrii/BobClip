@@ -40,32 +40,7 @@ public struct AppPolicyManifest: Sendable, Equatable, Hashable {
 /// grab strategy overrides, blocked accessibility roles, and incompatible apps.
 public enum BuiltInPolicyCatalog: Sendable {
     /// Accessibility roles corresponding to non-text chrome where selection triggers are blocked.
-    public static let blockedAXRoles: Set<String> = [
-        "AXButton",
-        "AXCheckBox",
-        "AXMenu",
-        "AXMenuBar",
-        "AXMenuItem",
-        "AXScrollBar",
-        "AXSlider",
-        "AXToolbar",
-        "AXSplitter",
-        "AXTabGroup",
-        "AXTab",
-        "AXDisclosureTriangle",
-        "AXBusyIndicator",
-        "AXProgressIndicator",
-        "AXImage",
-        "AXRadioButton",
-        "AXPopUpButton",
-        "AXMenuButton",
-        "AXIncrementor",
-        "AXColorWell",
-        "AXGrowArea",
-        "AXRuler",
-        "AXRulerMarker",
-        "AXMatte"
-    ]
+    public static let blockedAXRoles: Set<String> = AddressBarClickPolicy.blockedAXRoles
 
     /// Chromium-based browsers that lazily populate their accessibility tree when
     /// `AXManualAccessibility` or `AXEnhancedUserInterface` is enabled.
