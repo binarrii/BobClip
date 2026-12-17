@@ -29,11 +29,11 @@ public enum AppInfo: Sendable {
     }
 
     public static var version: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.2.2"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.2.3"
     }
 
     public static var buildNumber: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "9"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "10"
     }
 
     public static var gitCommitShortSHA: String {
