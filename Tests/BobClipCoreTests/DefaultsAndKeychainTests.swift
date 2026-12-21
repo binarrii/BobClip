@@ -100,6 +100,10 @@ final class DefaultsAndKeychainTests: XCTestCase {
         XCTAssertEqual(AppInfo.githubURL.absoluteString, "https://github.com/binarrii/BobClip")
 
         XCTAssertEqual(
+            AppInfo.formatBuildSummary(version: "1.2.4", commit: "0c9df4c", timestamp: "2026-12-20 19:22"),
+            "v1.2.4 (0c9df4c) 2026-12-20 19:22"
+        )
+        XCTAssertEqual(
             AppInfo.formatBuildSummary(version: "1.2.3", commit: "8bd28bf", timestamp: "2026-12-16 19:33"),
             "v1.2.3 (8bd28bf) 2026-12-16 19:33"
         )
