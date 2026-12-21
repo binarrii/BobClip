@@ -91,6 +91,7 @@ for (const entry of locales) {
   assert.equal(app.screenshot, `${canonical}share.jpg`);
   assert.equal(source.programmingLanguage, 'Swift 6');
   assert.equal(source.codeRepository, 'https://github.com/binarrii/BobClip');
+  assert.equal(source.license, 'https://github.com/binarrii/BobClip/blob/main/LICENSE');
   assert.equal((html.split(`href="${app.downloadUrl}"`).length - 1), 3);
   assert.ok(!html.includes('{{'), `${locale}: unresolved template token`);
   assert.equal(page.url, canonical);
@@ -177,8 +178,11 @@ assert.ok(fs.statSync(new URL('media/builtin-actions-poster.jpg', root)).size > 
 assert.equal((sitemap.match(/<lastmod>/g) ?? []).length, locales.length);
 assert.ok(sitemap.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'));
 const robotsTxt = fs.readFileSync(new URL('robots.txt', root), 'utf8');
-for (const bot of ['GPTBot', 'OAI-SearchBot', 'ClaudeBot', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended']) {
-  assert.ok(robotsTxt.includes(bot), `robots.txt missing ${bot}`);
+for (const bot of ['GPTBot', 'OAI-SearchBot', 'PerplexityBot', 'Google-Extended', 'Applebot-Extended']) {
+  assert.ok(robotsTxt.includes(`User-agent: ${bot}\nAllow: /`), `robots.txt missing Allow for ${bot}`);
+}
+for (const bot of ['ClaudeBot', 'Claude-Web', 'Claude-User', 'Claude-SearchBot', 'anthropic-ai']) {
+  assert.ok(robotsTxt.includes(`User-agent: ${bot}\nDisallow: /`), `robots.txt missing Disallow for ${bot}`);
 }
 assert.ok(robotsTxt.includes(`${origin}/sitemap.xml`));
 assert.ok(fs.readFileSync(new URL('404.html', root), 'utf8').includes('noindex, follow'));

@@ -81,4 +81,6 @@ xcodebuild -project BobClip.xcodeproj -scheme BobClip -configuration Release COD
 
 ## Licencia y notas
 
+Publicado bajo la licencia [MIT + NO CLAUDE License (`MITNC-1.0`)](../../LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`).
+
 BobClip está implementado desde cero siguiendo la documentación pública del SDK de macOS y las APIs nativas del sistema.

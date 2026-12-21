@@ -81,4 +81,6 @@ xcodebuild -project BobClip.xcodeproj -scheme BobClip -configuration Release COD
 
 ## 开源许可与说明
 
+本项目采用 [MIT + NO CLAUDE License (`MITNC-1.0`)](../../LICENSE)（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）协议发布。
+
 BobClip 基于公开的 macOS SDK 文档与原生技术规范从零编写。

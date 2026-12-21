@@ -26,12 +26,6 @@ Allow: /
 User-agent: ChatGPT-User
 Allow: /
 
-User-agent: ClaudeBot
-Allow: /
-
-User-agent: Claude-SearchBot
-Allow: /
-
 User-agent: PerplexityBot
 Allow: /
 
@@ -49,6 +43,22 @@ Allow: /
 
 User-agent: YouBot
 Allow: /
+
+# Anthropic crawlers disallowed per MITNC-1.0 (LicenseRef-MITNC-1.0)
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Claude-Web
+Disallow: /
+
+User-agent: Claude-User
+Disallow: /
+
+User-agent: Claude-SearchBot
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /
 
 # Machine-readable product summaries (also per-locale under /es/, /zh-CN/, /zh-Hant/):
 #   https://bobclip.skyviiew.com/llms.txt

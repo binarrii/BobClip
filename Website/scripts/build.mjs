@@ -260,6 +260,7 @@ function seoHead(m) {
         '@id': `${origin}/#source`,
         name: 'BobClip',
         codeRepository: repo,
+        license: `${repo}/blob/main/LICENSE`,
         programmingLanguage: 'Swift 6',
         runtimePlatform: 'macOS 13.5+',
         targetProduct: { '@id': `${origin}/#app` },
